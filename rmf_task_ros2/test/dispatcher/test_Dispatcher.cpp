@@ -174,7 +174,9 @@ SCENARIO("Dispatcher API Test", "[Dispatcher][.flaky]")
 }
 
 //==============================================================================
-SCENARIO("Timestamp task IDs stay unique while the clock is not advancing")
+SCENARIO(
+  "Timestamp task IDs stay unique while the clock is not advancing",
+  "[Dispatcher]")
 {
   using ApiRequestMsg = rmf_task_msgs::msg::ApiRequest;
   using ApiResponseMsg = rmf_task_msgs::msg::ApiResponse;
@@ -216,7 +218,7 @@ SCENARIO("Timestamp task IDs stay unique while the clock is not advancing")
     {
       const auto response = nlohmann::json::parse(msg.json_msg);
       task_ids[msg.request_id] =
-      response["state"]["booking"]["id"].get<std::string>();
+        response["state"]["booking"]["id"].get<std::string>();
     });
 
   const auto request_pub =
