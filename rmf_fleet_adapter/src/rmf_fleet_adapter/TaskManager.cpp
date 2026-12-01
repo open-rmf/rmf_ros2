@@ -314,9 +314,10 @@ nlohmann::json& copy_phase_data(
   phase_state["category"] = header.category();
   phase_state["detail"] = header.detail();
   phase_state["original_estimate_millis"] =
-    std::max(0l, to_millis(header.original_duration_estimate()).count());
+    std::max<int64_t>(
+    0, to_millis(header.original_duration_estimate()).count());
   phase_state["estimate_millis"] =
-    std::max(0l, to_millis(snapshot.estimate_remaining_time()).count());
+    std::max<int64_t>(0, to_millis(snapshot.estimate_remaining_time()).count());
   phase_state["final_event_id"] = snapshot.final_event()->id();
   auto& event_states = phase_state["events"];
 
@@ -385,7 +386,8 @@ void copy_phase_data(
   phase["category"] = header.category();
   phase["detail"] = header.detail();
   phase["estimate_millis"] =
-    std::max(0l, to_millis(header.original_duration_estimate()).count());
+    std::max<int64_t>(
+    0, to_millis(header.original_duration_estimate()).count());
 }
 
 //==============================================================================
@@ -468,9 +470,10 @@ void TaskManager::ActiveTask::publish_task_state(TaskManager& mgr)
   _state_msg["unix_millis_finish_time"] =
     to_millis(finish_estimate.time_since_epoch()).count();
   _state_msg["original_estimate_millis"] =
-    std::max(0l, to_millis(header.original_duration_estimate()).count());
+    std::max<int64_t>(
+    0, to_millis(header.original_duration_estimate()).count());
   _state_msg["estimate_millis"] =
-    std::max(0l, to_millis(remaining_time_estimate).count());
+    std::max<int64_t>(0, to_millis(remaining_time_estimate).count());
   copy_assignment(_state_msg["assigned_to"], *mgr._context);
   _state_msg["status"] =
     status_to_string(_task->status_overview());
@@ -669,12 +672,19 @@ std::vector<std::string> TaskManager::ActiveTask::remove_interruption(
   {
     if (_resume_task.has_value())
     {
-      std::lock_guard<std::mutex> lock(_interruption_handler->mutex);
-      _interruption_handler->is_interrupted = false;
-      _interruption_handler->interruption_listeners.clear();
+      {
+        std::lock_guard<std::mutex> lock(_interruption_handler->mutex);
+        _interruption_handler->is_interrupted = false;
+        _interruption_handler->interruption_listeners.clear();
+      }
 
-      (*_resume_task)();
+      // Take the resume callback out before triggering it, and do not hold the
+      // lock while triggering it. Resuming may finish the task right away, and
+      // the task finished callback replaces this ActiveTask, including its
+      // interruption handler, while we are still inside of this function.
+      auto resume = std::move(*_resume_task);
       _resume_task = std::nullopt;
+      resume();
     }
   }
 
@@ -2000,18 +2010,20 @@ void TaskManager::_resume_from_emergency()
 
       if (self->_active_task)
       {
-        self->_active_task.remove_interruption(
-          {*self->_emergency_pullover_interrupt_token},
-          {"emergency finished"},
-          self->_context->now());
-        self->_emergency_pullover_interrupt_token = std::nullopt;
-
         RCLCPP_INFO(
           self->_context->node()->get_logger(),
           "Resume execution of task [%s] for [%s] after emergency pullover",
           self->_active_task.id().c_str(),
           self->_context->requester_id().c_str());
         self->_context->current_task_id(self->_active_task.id());
+
+        // This must come last. If the task was cancelled during the emergency,
+        // resuming it finishes it right away, and then there is no active task
+        // anymore once remove_interruption returns.
+        const auto token = *self->_emergency_pullover_interrupt_token;
+        self->_emergency_pullover_interrupt_token = std::nullopt;
+        self->_active_task.remove_interruption(
+          {token}, {"emergency finished"}, self->_context->now());
       }
       else
       {
@@ -2397,7 +2409,8 @@ rmf_task::State TaskManager::_publish_pending_task(
 
     const auto estimate =
       pending.finish_state().time().value() - pending.deployment_time();
-    t.original_estimate_millis = std::max(0l, to_millis(estimate).count());
+    t.original_estimate_millis =
+      std::max<int64_t>(0, to_millis(estimate).count());
 
     pending_json["unix_millis_finish_time"] = t.unix_millis_finish_time;
     pending_json["original_estimate_millis"] = t.original_estimate_millis;
