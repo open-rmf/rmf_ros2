@@ -87,7 +87,13 @@ public:
           if (c_it->second.claim_time <= request.claim_time)
           {
             g_it->second.erase(c_it);
-            pick_next(request.group);
+            // Only pick a new holder when the holder itself releases. A
+            // claimant that is still waiting can leave without disturbing the
+            // current holder, like in the heartbeat timeout below.
+            if (current_claimant(request.group) == request.claimant)
+            {
+              pick_next(request.group);
+            }
             state_pub->publish(latest_states);
           }
         }
@@ -126,15 +132,7 @@ public:
         }
       }
 
-      uint64_t current_claimer = Unclaimed;
-      for (const auto& assignment : latest_states.assignments)
-      {
-        if (assignment.group == group)
-        {
-          current_claimer = assignment.claimant;
-          break;
-        }
-      }
+      const uint64_t current_claimer = current_claimant(group);
 
       bool need_next_pick = false;
       for (const auto& remove_claim : remove_claims)
@@ -154,6 +152,19 @@ public:
     }
 
     state_pub->publish(latest_states);
+  }
+
+  uint64_t current_claimant(const std::string& group) const
+  {
+    for (const auto& assignment : latest_states.assignments)
+    {
+      if (assignment.group == group)
+      {
+        return assignment.claimant;
+      }
+    }
+
+    return Unclaimed;
   }
 
   struct ClaimList
