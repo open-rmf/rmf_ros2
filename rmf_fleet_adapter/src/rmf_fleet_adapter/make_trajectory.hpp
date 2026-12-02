@@ -24,6 +24,7 @@
 
 #include <rmf_fleet_msgs/msg/robot_state.hpp>
 
+#include <cstddef>
 #include <optional>
 
 //==============================================================================
@@ -40,10 +41,13 @@ rmf_traffic::Trajectory make_trajectory(
 /// A checkpoint is a waypoint index of the trajectory, not a path index:
 /// Interpolate::positions puts several waypoints between two stops (turning,
 /// accelerating, cruising, braking) and leaves out path points that lie on a
-/// straight line. The robot's location is projected onto the trajectory, up to
-/// the next path point that it still has to visit, and the result is the last
-/// waypoint that the robot has passed. If the robot is at a stop, where it may
-/// still be turning, the result is the waypoint where it arrived there.
+/// straight line. The robot's location is projected onto the straight stretch
+/// of the trajectory that leads to the next path point that it still has to
+/// visit, up to that point, and the result is the last waypoint that the robot
+/// has passed. The path points are matched to the trajectory from its end, so
+/// a route that loops or crosses itself is handled. If the robot is at a stop,
+/// where it may still be turning, the result is the waypoint where it arrived
+/// there.
 ///
 /// Returns std::nullopt if the trajectory has fewer than two waypoints.
 std::optional<std::size_t> reached_checkpoint(
