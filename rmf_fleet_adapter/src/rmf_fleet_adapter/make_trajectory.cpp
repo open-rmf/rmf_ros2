@@ -20,7 +20,10 @@
 #include <rmf_traffic_ros2/Time.hpp>
 #include <rmf_traffic/agv/Interpolate.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <limits>
 
 //==============================================================================
 rmf_traffic::Trajectory make_trajectory(
@@ -62,6 +65,149 @@ rmf_traffic::Trajectory make_trajectory(
   is_sitting = false;
 
   return trajectory;
+}
+
+//==============================================================================
+namespace {
+//==============================================================================
+/// Distance along a polyline of the point on it that is closest to p, looking
+/// only between min_s and max_s along it. If several points are as close, the
+/// first one wins, or the last one if from_end is true.
+double distance_along(
+  const std::vector<Eigen::Vector2d>& line,
+  const std::vector<double>& s,
+  const Eigen::Vector2d& p,
+  double min_s,
+  double max_s,
+  bool from_end = false)
+{
+  double best_dist = std::numeric_limits<double>::infinity();
+  double best_s = min_s;
+  const std::size_t n = line.size() - 1;
+  for (std::size_t k = 0; k < n; ++k)
+  {
+    const std::size_t i = from_end ? n - 1 - k : k;
+    if (s[i+1] < min_s || max_s < s[i])
+      continue;
+
+    const Eigen::Vector2d d = line[i+1] - line[i];
+    const double length = s[i+1] - s[i];
+    double u = 0.0;
+    if (length > 1e-8)
+      u = (p - line[i]).dot(d) / (length * length);
+
+    const double s_i = std::clamp(
+      s[i] + u * length, std::max(min_s, s[i]), std::min(max_s, s[i+1]));
+    const Eigen::Vector2d q = length > 1e-8 ?
+      Eigen::Vector2d(line[i] + (s_i - s[i]) / length * d) : line[i];
+
+    const double dist = (p - q).norm();
+    if (dist < best_dist - 1e-9)
+    {
+      best_dist = dist;
+      best_s = s_i;
+    }
+  }
+
+  return best_s;
+}
+
+//==============================================================================
+/// Where the straight stretch of a polyline that ends at end_s starts. It ends
+/// where the line turns, including a turn in place.
+double straight_start(
+  const std::vector<Eigen::Vector2d>& line,
+  const std::vector<double>& s,
+  double end_s)
+{
+  // The last segment that has a length and starts before end_s. A path point
+  // can be a hair off its waypoint (handle_delay keeps the trajectory if the
+  // path moved by up to 1e-8), so end_s can fall just past a turn; leave a
+  // margin so that the segment after the turn is not picked.
+  std::size_t i = line.size() - 1;
+  while (i > 0 && (s[i-1] >= end_s - 1e-6 || s[i] - s[i-1] < 1e-8))
+    --i;
+
+  if (i == 0)
+    return 0.0;
+
+  const Eigen::Vector2d d = (line[i] - line[i-1]).normalized();
+  --i;
+  while (i > 0)
+  {
+    const Eigen::Vector2d e = line[i] - line[i-1];
+    const double length = s[i] - s[i-1];
+    if (length < 1e-8 || std::abs(d.x()*e.y() - d.y()*e.x()) > 1e-6 * length
+      || d.dot(e) <= 0.0)
+    {
+      break;
+    }
+
+    --i;
+  }
+
+  return s[i];
+}
+} // anonymous namespace
+
+//==============================================================================
+std::optional<std::size_t> reached_checkpoint(
+  const rmf_traffic::Trajectory& trajectory,
+  const rmf_fleet_msgs::msg::RobotState& state)
+{
+  if (trajectory.size() < 2)
+    return std::nullopt;
+
+  // The trajectory as a polyline, and how far along it each waypoint is
+  std::vector<Eigen::Vector2d> line;
+  std::vector<double> s;
+  line.reserve(trajectory.size());
+  s.reserve(trajectory.size());
+  for (const auto& wp : trajectory)
+  {
+    const Eigen::Vector2d p = wp.position().head<2>();
+    s.push_back(line.empty() ? 0.0 : s.back() + (p - line.back()).norm());
+    line.push_back(p);
+  }
+
+  // Find how far along the trajectory the next path point that the robot has
+  // to visit is. The path is the end of the path that the trajectory was made
+  // from, so its last point is where the trajectory ends. A route can loop or
+  // cross itself and pass a place more than once, so match the path from its
+  // end: each point is the last place that is closest to it before the point
+  // after it.
+  double next_s = s.back();
+  for (std::size_t k = state.path.size(); k > 1; --k)
+  {
+    const auto& l = state.path[k-2];
+    next_s = distance_along(line, s, {l.x, l.y}, 0.0, next_s, true);
+  }
+
+  // The robot is on the straight stretch of the trajectory that leads to that
+  // point, and has not reached the point yet.
+  constexpr double tolerance = 1e-3;
+  const double min_s = straight_start(line, s, next_s);
+  const double max_s = state.path.empty() ?
+    std::numeric_limits<double>::infinity() : next_s - tolerance;
+
+  const auto& l = state.location;
+  const double robot_s = distance_along(
+    line, s, {l.x, l.y}, min_s, std::max(min_s, std::min(max_s, s.back())));
+
+  // The last waypoint that the robot has passed
+  std::size_t c = 0;
+  while (c + 1 < s.size() && s[c+1] <= robot_s + tolerance && s[c+1] < max_s)
+    ++c;
+
+  // If the robot has not moved on from that waypoint, it may still be turning
+  // there, so go back to where it arrived at it.
+  if (robot_s < s[c] + tolerance)
+  {
+    while (c > 0 && s[c] - s[c-1] < tolerance)
+      --c;
+  }
+
+  return c;
 }
 
 //==============================================================================
