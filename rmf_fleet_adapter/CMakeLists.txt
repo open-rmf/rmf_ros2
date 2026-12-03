@@ -140,6 +140,7 @@ if (BUILD_TESTING)
       test/tasks/test_Delivery.cpp
       test/tasks/test_Loop.cpp
       test/test_Task.cpp
+      test/test_reached_checkpoint.cpp
     TIMEOUT 300
   )
   ament_target_dependencies(test_rmf_fleet_adapter
