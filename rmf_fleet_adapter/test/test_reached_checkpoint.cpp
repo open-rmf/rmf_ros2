@@ -235,3 +235,34 @@ SCENARIO("Checkpoint reached along a route that loops or crosses itself")
     drive_along(state);
   }
 }
+
+//==============================================================================
+SCENARIO("A path point a hair off its waypoint at a turn")
+{
+  // handle_delay keeps the robot's trajectory if its path moved by up to 1e-8,
+  // so a path point can lie just past the turn at its waypoint.
+  rmf_fleet_msgs::msg::RobotState state;
+  state.location = location(-4.0, 0.0, 0.0);
+  state.path = {location(0.0, 0.0, 0.0), location(0.0, 2.0, M_PI/2.0)};
+
+  bool sitting = true;
+  const auto trajectory = make_trajectory(state, traits, sitting);
+  REQUIRE_FALSE(sitting);
+
+  for (const double offset : {0.0, 1e-9, 5e-9})
+  {
+    for (const double x : {-3.9, -3.0, -2.0, -1.0, -0.2})
+    {
+      auto later = state;
+      later.location = location(x, 0.0, 0.0);
+      later.path[0] = location(0.0, offset, 0.0);
+
+      const auto c = reached_checkpoint(trajectory, later);
+      REQUIRE(c.has_value());
+      CAPTURE(offset, x, *c);
+
+      // Not a waypoint ahead of the robot
+      CHECK(trajectory[*c].position().x() <= x + 1e-3);
+    }
+  }
+}

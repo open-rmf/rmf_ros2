@@ -21,6 +21,7 @@
 #include <rmf_traffic/agv/Interpolate.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <limits>
 
@@ -119,9 +120,12 @@ double straight_start(
   const std::vector<double>& s,
   double end_s)
 {
-  // The last segment that has a length and starts before end_s
+  // The last segment that has a length and starts before end_s. A path point
+  // can be a hair off its waypoint (handle_delay keeps the trajectory if the
+  // path moved by up to 1e-8), so end_s can fall just past a turn; leave a
+  // margin so that the segment after the turn is not picked.
   std::size_t i = line.size() - 1;
-  while (i > 0 && (s[i-1] >= end_s || s[i] - s[i-1] < 1e-8))
+  while (i > 0 && (s[i-1] >= end_s - 1e-6 || s[i] - s[i-1] < 1e-8))
     --i;
 
   if (i == 0)
