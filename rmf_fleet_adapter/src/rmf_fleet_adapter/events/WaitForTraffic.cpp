@@ -172,6 +172,7 @@ auto WaitForTraffic::Active::make(
   active->_dependencies.reserve(dependencies.size());
   bool all_reached_already = true;
   bool one_deprecated = false;
+  bool must_wait = false;
   std::unordered_set<rmf_traffic::ParticipantId> waiting_for_participants;
   for (const auto& dep : dependencies)
   {
@@ -184,6 +185,8 @@ auto WaitForTraffic::Active::make(
     {
       all_reached_already = false;
       waiting_for_participants.insert(dep.on_participant);
+      if (!sub.deprecated())
+        must_wait = true;
     }
 
     if (sub.deprecated())
@@ -197,6 +200,23 @@ auto WaitForTraffic::Active::make(
     {
       active->_state->update_log().info(
         "Waiting for [robot:" + participant->name() + "]");
+    }
+  }
+
+  if (must_wait)
+  {
+    // A new plan can begin with this wait while the robot is still following
+    // the path of the plan it replaced: nothing else stops that path, and no
+    // new path is sent until the wait is over. Without this stop, the robot
+    // keeps driving while the schedule believes it is waiting here, possibly
+    // straight into the robot it is supposed to be waiting for.
+    if (const auto command = active->_context->command())
+    {
+      RCLCPP_INFO(
+        active->_context->node()->get_logger(),
+        "[%s] waiting for traffic",
+        active->_context->requester_id().c_str());
+      command->stop();
     }
   }
 
