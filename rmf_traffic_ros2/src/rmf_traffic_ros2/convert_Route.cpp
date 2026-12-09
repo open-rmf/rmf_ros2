@@ -57,7 +57,9 @@ std::vector<rmf_traffic_msgs::msg::TrafficDependency> convert(
     const auto on_plan = *p_dep.plan();
     for (const auto& [on_route, r_dep] : p_dep.routes())
     {
-      for (const auto& [dependent_checkpoint, on_checkpoint] : r_dep)
+      // DependsOnCheckpoint maps the checkpoint of the other participant to
+      // the checkpoint of this route that waits for it.
+      for (const auto& [on_checkpoint, dependent_checkpoint] : r_dep)
       {
         deps.push_back(
           rmf_traffic_msgs::build<rmf_traffic_msgs::msg::TrafficDependency>()
