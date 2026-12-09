@@ -73,10 +73,13 @@ std::shared_ptr<FleetAdapterNode> FleetAdapterNode::make()
 
   using namespace std::chrono_literals;
 
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+
   const auto stop_time = std::chrono::steady_clock::now() + wait_time;
   while (rclcpp::ok() && std::chrono::steady_clock::now() < stop_time)
   {
-    rclcpp::spin_some(node);
+    executor.spin_some();
 
     bool ready = true;
     ready &= writer->ready();
