@@ -214,7 +214,7 @@ auto WaitForTraffic::Active::make(
     {
       RCLCPP_INFO(
         active->_context->node()->get_logger(),
-        "[%s] waiting for traffic",
+        "[%s] stopping to wait for traffic",
         active->_context->requester_id().c_str());
       command->stop();
     }
