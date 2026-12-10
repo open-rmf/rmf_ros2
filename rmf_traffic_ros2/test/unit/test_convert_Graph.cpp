@@ -183,7 +183,7 @@ TEST_CASE("All event durations use the floating-point type",
 
   const auto duration = std::chrono::seconds(5);
 
-  const auto check_event = [](const auto& event)
+  const auto check_event = [duration](const auto& event)
     {
       for (const bool at_entry : {true, false})
       {
@@ -220,7 +220,8 @@ TEST_CASE("All event durations use the floating-point type",
           CAPTURE(param.name);
           ++duration_count;
           CHECK(param.type == Param::TYPE_DOUBLE);
-          CHECK(param.value_float == 5000000000.0f);
+          CHECK(param.value_float ==
+            static_cast<float>(rmf_traffic::Duration(duration).count()));
         }
         REQUIRE(duration_count == 1);
       }
