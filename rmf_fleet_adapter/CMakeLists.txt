@@ -145,6 +145,7 @@ if (BUILD_TESTING)
       test/tasks/test_CancelInterruptedTask.cpp
       test/tasks/test_Delivery.cpp
       test/tasks/test_Loop.cpp
+      test/test_MutexGroupSupervisor.cpp
       test/test_Task.cpp
       test/test_reached_checkpoint.cpp
     TIMEOUT 300
