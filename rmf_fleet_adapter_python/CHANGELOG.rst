@@ -2,6 +2,12 @@
 Changelog for package rmf_fleet_adapter_python
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+2.15.1 (2026-12-11)
+-------------------
+* migrate away from deprecated spin_some (`#610 <https://github.com/open-rmf/rmf_ros2/issues/610>`_)
+* Build rmf_adapter as a Python extension module (`#583 <https://github.com/open-rmf/rmf_ros2/issues/583>`_)
+* Contributors: Aaron Chong, AntonHansel
+
 2.15.0 (2026-11-13)
 -------------------
 * fix old cmake target for websocket and update other cmake vars (`#580 <https://github.com/open-rmf/rmf_ros2/issues/580>`_)

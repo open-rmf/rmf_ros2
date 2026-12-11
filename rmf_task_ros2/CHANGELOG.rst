@@ -2,6 +2,11 @@
 Changelog for package rmf_task_ros2
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+2.15.1 (2026-12-11)
+-------------------
+* Keep timestamp task IDs unique within the same millisecond (`#578 <https://github.com/open-rmf/rmf_ros2/issues/578>`_)
+* Contributors: Lim Jooyoung
+
 2.15.0 (2026-11-13)
 -------------------
 * fix old cmake target for websocket and update other cmake vars (`#580 <https://github.com/open-rmf/rmf_ros2/issues/580>`_)
