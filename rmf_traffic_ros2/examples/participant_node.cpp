@@ -53,8 +53,12 @@ std::shared_ptr<ParticipantNode> make_node()
 {
   auto node = ParticipantNode::make();
 
-  while (!node->writer->ready())
-    rclcpp::spin_some(node);
+  {
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    while (!node->writer->ready())
+      executor.spin_some();
+  }
 
   using namespace std::chrono_literals;
   const auto now = std::chrono::steady_clock::now();
