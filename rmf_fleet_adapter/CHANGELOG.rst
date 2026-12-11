@@ -2,8 +2,8 @@
 Changelog for package rmf_fleet_adapter
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+2.15.1 (2026-12-11)
+-------------------
 * migrate away from deprecated spin_some (`#610 <https://github.com/open-rmf/rmf_ros2/issues/610>`_)
 * Report the checkpoint a read-only robot has really reached (`#585 <https://github.com/open-rmf/rmf_ros2/issues/585>`_)
 * Merge pull request `#576 <https://github.com/open-rmf/rmf_ros2/issues/576>`_ from HappySamuel/fix/150-cancel-releases-interruptions
