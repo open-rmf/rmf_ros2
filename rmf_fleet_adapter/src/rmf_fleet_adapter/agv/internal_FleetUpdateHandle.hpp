@@ -568,6 +568,11 @@ public:
     auto reliable_transient_qos =
       rclcpp::ServicesQoS().keep_last(20).transient_local();
 
+    // Publish DispatchAck
+    handle->_pimpl->dispatch_ack_pub =
+      handle->_pimpl->node->create_publisher<DispatchAck>(
+      DispatchAckTopicName, reliable_transient_qos);
+
     // Subscribe DispatchCommand
     handle->_pimpl->dispatch_command_sub =
       handle->_pimpl->node->create_subscription<DispatchCmdMsg>(
@@ -578,11 +583,6 @@ public:
         if (const auto self = w.lock())
           self->_pimpl->dispatch_command_cb(msg);
       });
-
-    // Publish DispatchAck
-    handle->_pimpl->dispatch_ack_pub =
-      handle->_pimpl->node->create_publisher<DispatchAck>(
-      DispatchAckTopicName, reliable_transient_qos);
 
     // Make a dispatch bidder
     handle->_pimpl->bidder = rmf_task_ros2::bidding::AsyncBidder::make(
