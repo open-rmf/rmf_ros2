@@ -165,10 +165,13 @@ std::shared_ptr<rclcpp::Node> make_monitor_node(
 
   using namespace std::chrono_literals;
 
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+
   const auto stop_time = std::chrono::steady_clock::now() + startup_timeout;
   while (rclcpp::ok() && std::chrono::steady_clock::now() < stop_time)
   {
-    rclcpp::spin_some(node);
+    executor.spin_some();
 
     if (mirror_future.wait_for(0s) == std::future_status::ready)
     {

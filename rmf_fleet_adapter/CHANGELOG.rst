@@ -2,6 +2,17 @@
 Changelog for package rmf_fleet_adapter
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+2.15.1 (2026-12-11)
+-------------------
+* migrate away from deprecated spin_some (`#610 <https://github.com/open-rmf/rmf_ros2/issues/610>`_)
+* Report the checkpoint a read-only robot has really reached (`#585 <https://github.com/open-rmf/rmf_ros2/issues/585>`_)
+* Merge pull request `#576 <https://github.com/open-rmf/rmf_ros2/issues/576>`_ from HappySamuel/fix/150-cancel-releases-interruptions
+  Do not command an interrupted robot, and finish a cancelled interrupted task on resume
+* Merge pull request `#587 <https://github.com/open-rmf/rmf_ros2/issues/587>`_ from open-rmf/fix/fleet-state-timer-race
+  Start fleet state timers after publishers are created
+* Fix rmf_fleet_adapter build on macOS (`#586 <https://github.com/open-rmf/rmf_ros2/issues/586>`_)
+* Contributors: Aaron Chong, HappySamuel, yadunund
+
 2.15.0 (2026-11-13)
 -------------------
 * Document runtime_error thrown by add_robot when no charger is reachable (`#579 <https://github.com/open-rmf/rmf_ros2/issues/579>`_)

@@ -71,17 +71,21 @@ int main(int argc, char** argv)
     node, rmf_traffic::schedule::query_all());
   using namespace std::chrono_literals;
   bool success = false;
-  const auto stop_time = std::chrono::steady_clock::now() + 10s;
-  while (rclcpp::ok() && std::chrono::steady_clock::now() < stop_time)
   {
-    rclcpp::spin_some(node);
-
-    if (mirror_future.wait_for(0s) == std::future_status::ready)
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    const auto stop_time = std::chrono::steady_clock::now() + 10s;
+    while (rclcpp::ok() && std::chrono::steady_clock::now() < stop_time)
     {
-      RCLCPP_INFO(node->get_logger(), "Got mirror for monitor node");
-      node->mirror = mirror_future.get();
-      success = true;
-      break;
+      executor.spin_some();
+
+      if (mirror_future.wait_for(0s) == std::future_status::ready)
+      {
+        RCLCPP_INFO(node->get_logger(), "Got mirror for monitor node");
+        node->mirror = mirror_future.get();
+        success = true;
+        break;
+      }
     }
   }
   if (!success)
