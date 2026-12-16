@@ -21,6 +21,7 @@
 #include <rmf_traffic_ros2/StandardNames.hpp>
 #include <rmf_traffic_ros2/schedule/Negotiation.hpp>
 
+#include <rmf_traffic_msgs/msg/negotiation_conclusion.hpp>
 #include <rmf_traffic_msgs/msg/negotiation_notice.hpp>
 #include <rmf_traffic_msgs/msg/negotiation_proposal.hpp>
 #include <rmf_traffic_msgs/msg/negotiation_rejection.hpp>
@@ -58,6 +59,8 @@ struct Fixture
     rejection_pub;
   rclcpp::Publisher<rmf_traffic_msgs::msg::NegotiationForfeit>::SharedPtr
     forfeit_pub;
+  rclcpp::Publisher<rmf_traffic_msgs::msg::NegotiationConclusion>::SharedPtr
+    conclusion_pub;
 
   Fixture()
   {
@@ -100,6 +103,9 @@ struct Fixture
     forfeit_pub =
       node->create_publisher<rmf_traffic_msgs::msg::NegotiationForfeit>(
       rmf_traffic_ros2::NegotiationForfeitTopicName, qos);
+    conclusion_pub =
+      node->create_publisher<rmf_traffic_msgs::msg::NegotiationConclusion>(
+      rmf_traffic_ros2::NegotiationConclusionTopicName, qos);
   }
 
   ~Fixture()
@@ -112,7 +118,7 @@ struct Fixture
   {
     const auto stop = std::chrono::steady_clock::now() + duration;
     while (std::chrono::steady_clock::now() < stop)
-      executor->spin_some(10ms);
+      executor->spin_once(10ms);
   }
 
   template<typename Predicate>
@@ -121,7 +127,7 @@ struct Fixture
     const auto stop = std::chrono::steady_clock::now() + timeout;
     while (std::chrono::steady_clock::now() < stop)
     {
-      executor->spin_some(10ms);
+      executor->spin_once(10ms);
       if (predicate())
         return true;
     }
@@ -151,6 +157,21 @@ struct Fixture
     proposal_pub->publish(msg);
   }
 
+  // The proposal that participant c's negotiator, running in yet another node,
+  // would publish to accommodate the root proposal of participant a.
+  void publish_proposal_of_c_for_a(uint64_t conflict_version)
+  {
+    rmf_traffic_msgs::msg::NegotiationProposal msg;
+    msg.conflict_version = conflict_version;
+    msg.proposal_version = 1;
+    msg.for_participant = c;
+    msg.to_accommodate = {
+      rmf_traffic_msgs::build<rmf_traffic_msgs::msg::NegotiationKey>()
+      .participant(a).version(1)};
+    msg.plan_id = 0;
+    proposal_pub->publish(msg);
+  }
+
   // Participant c, negotiated by yet another node, rejects the root proposal
   // of participant a.
   void publish_rejection_of_a_by_c(uint64_t conflict_version)
@@ -175,7 +196,18 @@ struct Fixture
     forfeit_pub->publish(msg);
   }
 
-  // Wait until the subscriptions of both nodes have matched each other.
+  // The schedule node abandons a negotiation.
+  void publish_conclusion(uint64_t conflict_version)
+  {
+    rmf_traffic_msgs::msg::NegotiationConclusion msg;
+    msg.conflict_version = conflict_version;
+    msg.resolved = false;
+    conclusion_pub->publish(msg);
+  }
+
+  // Wait until the subscriptions of the Negotiation under test have matched
+  // the publishers that stand in for the schedule node and the other fleet
+  // adapters.
   bool wait_for_discovery()
   {
     return spin_until(
@@ -184,24 +216,33 @@ struct Fixture
         return notice_pub->get_subscription_count() >= 1
           && proposal_pub->get_subscription_count() >= 1
           && rejection_pub->get_subscription_count() >= 1
-          && forfeit_pub->get_subscription_count() >= 1;
+          && forfeit_pub->get_subscription_count() >= 1
+          && conclusion_pub->get_subscription_count() >= 1;
       }, 5000ms);
   }
 };
 
-bool contains_response_to_a(
+bool contains_response(
   const std::vector<Sequence>& responses,
-  rmf_traffic::schedule::ParticipantId a,
-  rmf_traffic::schedule::ParticipantId b)
+  const std::vector<rmf_traffic::schedule::ParticipantId>& participants)
 {
   for (const auto& sequence : responses)
   {
-    if (sequence.size() == 2
-      && sequence[0].participant == a
-      && sequence[1].participant == b)
+    if (sequence.size() != participants.size())
+      continue;
+
+    bool match = true;
+    for (std::size_t i = 0; i < sequence.size(); ++i)
     {
-      return true;
+      if (sequence[i].participant != participants[i])
+      {
+        match = false;
+        break;
+      }
     }
+
+    if (match)
+      return true;
   }
 
   return false;
@@ -240,7 +281,7 @@ SCENARIO("Negotiation messages that arrive before the notice are not lost")
     THEN("Participant b responds to the proposal of participant a")
     {
       CHECK(f.spin_until(
-          [&]() { return contains_response_to_a(responses, f.a, f.b); },
+          [&]() { return contains_response(responses, {f.a, f.b}); },
           2000ms));
     }
   }
@@ -256,7 +297,7 @@ SCENARIO("Negotiation messages that arrive before the notice are not lost")
     THEN("Participant b still responds to the proposal of participant a")
     {
       CHECK(f.spin_until(
-          [&]() { return contains_response_to_a(responses, f.a, f.b); },
+          [&]() { return contains_response(responses, {f.a, f.b}); },
           2000ms));
     }
   }
@@ -295,6 +336,69 @@ SCENARIO("Negotiation messages that arrive before the notice are not lost")
             const auto view = negotiation.table_view(1, {f.a});
             return view && view->rejected();
           }, 2000ms));
+    }
+  }
+
+  WHEN("A conclusion arrives before the notice")
+  {
+    // The proposal is held for a notice that might still be on its way, but
+    // the conclusion tells us that the negotiation is over.
+    f.publish_root_proposal_of_a(1);
+    f.spin_for(500ms);
+    f.publish_conclusion(1);
+    f.spin_for(500ms);
+    f.publish_notice(1);
+
+    THEN("The held proposal is not applied to a later notice")
+    {
+      // Participant b answers its own root table, so the notice was received.
+      REQUIRE(f.spin_until(
+          [&]() { return contains_response(responses, {f.b}); }, 2000ms));
+      f.spin_for(500ms);
+      CHECK_FALSE(contains_response(responses, {f.a, f.b}));
+    }
+  }
+
+  WHEN("Proposals that build on each other arrive before the notice")
+  {
+    // Participant c accommodates participant a, and its proposal arrives even
+    // before the proposal of participant a that it builds on.
+    f.publish_proposal_of_c_for_a(1);
+    f.publish_root_proposal_of_a(1);
+    f.spin_for(500ms);
+    f.publish_notice(1, {f.a, f.b, f.c});
+
+    THEN("Participant b responds to both proposals")
+    {
+      CHECK(f.spin_until(
+          [&]()
+          {
+            return contains_response(responses, {f.a, f.b})
+              && contains_response(responses, {f.a, f.c, f.b});
+          }, 2000ms));
+    }
+  }
+
+  WHEN("Many stale messages are held when the versions start again from zero")
+  {
+    // Messages from before a restart of the schedule node fill the store of
+    // early messages. Its limit is max_early_negotiations in Negotiation.cpp.
+    for (uint64_t v = 1000; v < 1000 + 32; ++v)
+      f.publish_root_forfeit_of_a(v);
+    f.spin_for(500ms);
+
+    // After the restart, the versions start from zero again.
+    f.publish_root_proposal_of_a(1);
+    f.spin_for(100ms);
+    f.publish_root_forfeit_of_a(2);
+    f.spin_for(500ms);
+    f.publish_notice(1);
+
+    THEN("The new messages are kept and the stale ones are dropped")
+    {
+      CHECK(f.spin_until(
+          [&]() { return contains_response(responses, {f.a, f.b}); },
+          2000ms));
     }
   }
 }

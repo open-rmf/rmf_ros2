@@ -34,6 +34,7 @@
 
 #include <rclcpp/logging.hpp>
 
+#include <algorithm>
 #include <chrono>
 
 namespace rmf_traffic_ros2 {
@@ -57,6 +58,14 @@ std::string ptr_to_string(T* ptr)
   str << ptr;
   return str.str();
 }
+
+namespace {
+//==============================================================================
+// Limits on the messages that we hold for negotiations whose notice has not
+// reached us yet. See Negotiation::Implementation::early_messages.
+constexpr std::size_t max_early_negotiations = 32;
+constexpr std::chrono::seconds max_early_wait = std::chrono::seconds(10);
+} // anonymous namespace
 
 //==============================================================================
 class Negotiation::Implementation
@@ -316,8 +325,9 @@ public:
   //
   // Most messages that we hold are late ones for a negotiation that has
   // already concluded, so they are only kept for a short time. This also
-  // keeps them from being applied to a new negotiation with the same version
-  // if the schedule node restarts and counts its versions from zero again.
+  // makes it less likely that they are applied to a new negotiation with the
+  // same version if the schedule node restarts and counts its versions from
+  // zero again, but it does not rule that out.
   struct EarlyMessages
   {
     std::chrono::steady_clock::time_point first_received;
@@ -326,9 +336,6 @@ public:
     std::vector<Forfeit> forfeits;
   };
   std::map<Version, EarlyMessages> early_messages;
-  static constexpr std::size_t max_early_negotiations = 32;
-  static constexpr std::chrono::seconds max_early_wait =
-    std::chrono::seconds(10);
 
   void drop_expired_early_messages(
     const std::chrono::steady_clock::time_point now)
@@ -342,8 +349,13 @@ public:
     }
   }
 
-  EarlyMessages& stash_early(Version conflict_version)
+  EarlyMessages& stash_early(Version conflict_version, const char* type)
   {
+    RCLCPP_DEBUG(
+      node.get_logger(),
+      "Holding a %s for negotiation [%lu] that we have not received a notice "
+      "for yet", type, conflict_version);
+
     const auto now = std::chrono::steady_clock::now();
     drop_expired_early_messages(now);
 
@@ -351,10 +363,20 @@ public:
     if (it != early_messages.end())
       return it->second;
 
-    // Conflict versions only grow, so the oldest entries are the ones whose
-    // notice is least likely to still be on its way.
+    // Drop the entries that have waited longest, since their notice is the
+    // least likely to still be on its way. We go by arrival time instead of
+    // version, because the versions start from zero again if the schedule node
+    // restarts.
     while (early_messages.size() >= max_early_negotiations)
-      early_messages.erase(early_messages.begin());
+    {
+      const auto oldest = std::min_element(
+        early_messages.begin(), early_messages.end(),
+        [](const auto& lhs, const auto& rhs)
+        {
+          return lhs.second.first_received < rhs.second.first_received;
+        });
+      early_messages.erase(oldest);
+    }
 
     auto& early = early_messages[conflict_version];
     early.first_received = now;
@@ -637,12 +659,7 @@ public:
     {
       // Either this negotiation has been completed already or its notice has
       // not reached us yet. Keep the proposal in case it is the latter.
-      RCLCPP_DEBUG(
-        node.get_logger(),
-        "Holding a proposal from [%lu] for negotiation [%lu] that we have not "
-        "received a notice for yet",
-        msg.for_participant, msg.conflict_version);
-      stash_early(msg.conflict_version).proposals.push_back(msg);
+      stash_early(msg.conflict_version, "proposal").proposals.push_back(msg);
       return;
     }
 
@@ -709,7 +726,7 @@ public:
     {
       // Another node may reject a proposal before the notice of this
       // negotiation reaches us, so keep it in case the notice is on its way.
-      stash_early(msg.conflict_version).rejections.push_back(msg);
+      stash_early(msg.conflict_version, "rejection").rejections.push_back(msg);
       return;
     }
 
@@ -767,7 +784,7 @@ public:
     {
       // Another node may forfeit before the notice of this negotiation reaches
       // us, so keep it in case the notice is on its way.
-      stash_early(msg.conflict_version).forfeits.push_back(msg);
+      stash_early(msg.conflict_version, "forfeit").forfeits.push_back(msg);
       return;
     }
 
