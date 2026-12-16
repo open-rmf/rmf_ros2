@@ -65,16 +65,20 @@ int main(int argc, char* argv[])
 
   using namespace std::chrono_literals;
 
-  const auto start = std::chrono::steady_clock::now();
-  while (!client->service_is_ready())
   {
-    if (std::chrono::steady_clock::now() - start > 10s)
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    const auto start = std::chrono::steady_clock::now();
+    while (!client->service_is_ready())
     {
-      std::cerr << "Unable to find the schedule node :(" << std::endl;
-      return 1;
-    }
+      if (std::chrono::steady_clock::now() - start > 10s)
+      {
+        std::cerr << "Unable to find the schedule node :(" << std::endl;
+        return 1;
+      }
 
-    rclcpp::spin_some(node);
+      executor.spin_some();
+    }
   }
 
   auto future_response = client->async_send_request(
