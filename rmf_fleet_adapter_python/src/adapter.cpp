@@ -888,7 +888,9 @@ PYBIND11_MODULE(rmf_adapter, m) {
     });
   m.def("spin_some_rclcpp", [](rclcpp::Node::SharedPtr node_pt)
     {
-      rclcpp::spin_some(node_pt);
+      rclcpp::executors::SingleThreadedExecutor executor;
+      executor.add_node(node_pt);
+      executor.spin_some();
     });
 
   py::class_<agv::Adapter, std::shared_ptr<agv::Adapter>>(m, "Adapter")
