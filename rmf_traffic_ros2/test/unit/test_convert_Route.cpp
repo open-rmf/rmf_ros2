@@ -21,6 +21,9 @@
 
 #include <rmf_traffic/Trajectory.hpp>
 
+#include <set>
+#include <tuple>
+
 SCENARIO("Route dependencies survive conversion to and from messages")
 {
   using namespace std::chrono_literals;
@@ -62,6 +65,84 @@ SCENARIO("Route dependencies survive conversion to and from messages")
       const auto* deps = round_trip.check_dependencies(3, 4, 1);
       REQUIRE(deps);
       CHECK(*deps == *original);
+    }
+  }
+}
+
+SCENARIO("Routes with no dependencies or several survive conversion")
+{
+  using namespace std::chrono_literals;
+  const auto now = std::chrono::steady_clock::now();
+
+  rmf_traffic::Trajectory trajectory;
+  const Eigen::Vector3d zero = Eigen::Vector3d::Zero();
+  trajectory.insert(now, Eigen::Vector3d(0.0, 0.0, 0.0), zero);
+  trajectory.insert(now + 10s, Eigen::Vector3d(5.0, 0.0, 0.0), zero);
+  trajectory.insert(now + 20s, Eigen::Vector3d(10.0, 0.0, 0.0), zero);
+
+  WHEN("The route has no dependencies")
+  {
+    const rmf_traffic::Route route{"L1", trajectory};
+    const auto msg = rmf_traffic_ros2::convert(route);
+
+    THEN("The message has none, and neither does the route converted back")
+    {
+      CHECK(msg.dependencies.empty());
+      CHECK(rmf_traffic_ros2::convert(msg).dependencies().empty());
+    }
+  }
+
+  WHEN("The route depends on several checkpoints, routes and participants")
+  {
+    rmf_traffic::Route route{"L1", trajectory};
+    // Two checkpoints of route 0 of participant 3
+    route.add_dependency(1, rmf_traffic::Dependency{3, 4, 0, 5});
+    route.add_dependency(2, rmf_traffic::Dependency{3, 4, 0, 6});
+    // Another route of participant 3
+    route.add_dependency(2, rmf_traffic::Dependency{3, 4, 1, 7});
+    // Another participant
+    route.add_dependency(0, rmf_traffic::Dependency{8, 9, 0, 1});
+
+    const auto msg = rmf_traffic_ros2::convert(route);
+
+    THEN("The message has every dependency")
+    {
+      // dependent checkpoint, participant, plan, route, checkpoint
+      using Dep = std::tuple<uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>;
+      std::set<Dep> actual;
+      for (const auto& dep : msg.dependencies)
+      {
+        actual.insert(
+          {dep.dependent_checkpoint, dep.on_participant, dep.on_plan,
+            dep.on_route, dep.on_checkpoint});
+      }
+
+      const std::set<Dep> expected = {
+        {1, 3, 4, 0, 5},
+        {2, 3, 4, 0, 6},
+        {2, 3, 4, 1, 7},
+        {0, 8, 9, 0, 1}
+      };
+
+      CHECK(msg.dependencies.size() == expected.size());
+      CHECK(actual == expected);
+    }
+
+    THEN("Converting it back gives the original dependencies")
+    {
+      const auto round_trip = rmf_traffic_ros2::convert(msg);
+      for (const auto& [participant, plan, r] :
+        std::vector<std::tuple<uint64_t, uint64_t, uint64_t>>{
+          {3, 4, 0}, {3, 4, 1}, {8, 9, 0}})
+      {
+        CAPTURE(participant, plan, r);
+        const auto* original = route.check_dependencies(participant, plan, r);
+        const auto* converted =
+          round_trip.check_dependencies(participant, plan, r);
+        REQUIRE(original);
+        REQUIRE(converted);
+        CHECK(*converted == *original);
+      }
     }
   }
 }
