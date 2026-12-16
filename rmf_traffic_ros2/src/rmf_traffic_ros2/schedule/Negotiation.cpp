@@ -34,6 +34,9 @@
 
 #include <rclcpp/logging.hpp>
 
+#include <algorithm>
+#include <chrono>
+
 namespace rmf_traffic_ros2 {
 namespace schedule {
 
@@ -55,6 +58,14 @@ std::string ptr_to_string(T* ptr)
   str << ptr;
   return str.str();
 }
+
+namespace {
+//==============================================================================
+// Limits on the messages that we hold for negotiations whose notice has not
+// reached us yet. See Negotiation::Implementation::early_messages.
+constexpr std::size_t max_early_negotiations = 32;
+constexpr std::chrono::seconds max_early_wait = std::chrono::seconds(10);
+} // anonymous namespace
 
 //==============================================================================
 class Negotiation::Implementation
@@ -306,6 +317,101 @@ public:
   uint retained_history_count = 0;
   std::map<Version, rmf_traffic::schedule::Negotiation> history;
 
+  // Messages for a negotiation whose notice has not reached us yet. The notice
+  // comes from the schedule node while proposals, rejections and forfeits come
+  // from other fleet adapters, so they can arrive in either order. A message
+  // dropped here would never be repeated, leaving the negotiation hanging
+  // until the schedule node culls it.
+  //
+  // Most messages that we hold are late ones for a negotiation that has
+  // already concluded, so they are only kept for a short time. This also
+  // makes it less likely that they are applied to a new negotiation with the
+  // same version if the schedule node restarts and counts its versions from
+  // zero again, but it does not rule that out.
+  struct EarlyMessages
+  {
+    std::chrono::steady_clock::time_point first_received;
+    std::vector<Proposal> proposals;
+    std::vector<Rejection> rejections;
+    std::vector<Forfeit> forfeits;
+  };
+  std::map<Version, EarlyMessages> early_messages;
+
+  void drop_expired_early_messages(
+    const std::chrono::steady_clock::time_point now)
+  {
+    for (auto it = early_messages.begin(); it != early_messages.end(); )
+    {
+      if (now - it->second.first_received > max_early_wait)
+        it = early_messages.erase(it);
+      else
+        ++it;
+    }
+  }
+
+  EarlyMessages& stash_early(Version conflict_version, const char* type)
+  {
+    RCLCPP_DEBUG(
+      node.get_logger(),
+      "Holding a %s for negotiation [%lu] that we have not received a notice "
+      "for yet", type, conflict_version);
+
+    const auto now = std::chrono::steady_clock::now();
+    drop_expired_early_messages(now);
+
+    const auto it = early_messages.find(conflict_version);
+    if (it != early_messages.end())
+      return it->second;
+
+    // Drop the entries that have waited longest, since their notice is the
+    // least likely to still be on its way. We go by arrival time instead of
+    // version, because the versions start from zero again if the schedule node
+    // restarts.
+    while (early_messages.size() >= max_early_negotiations)
+    {
+      const auto oldest = std::min_element(
+        early_messages.begin(), early_messages.end(),
+        [](const auto& lhs, const auto& rhs)
+        {
+          return lhs.second.first_received < rhs.second.first_received;
+        });
+      early_messages.erase(oldest);
+    }
+
+    auto& early = early_messages[conflict_version];
+    early.first_received = now;
+    return early;
+  }
+
+  void apply_early_messages(Version conflict_version, NegotiationRoom& room)
+  {
+    drop_expired_early_messages(std::chrono::steady_clock::now());
+    const auto it = early_messages.find(conflict_version);
+    if (it == early_messages.end())
+      return;
+
+    auto& early = it->second;
+    RCLCPP_INFO(
+      node.get_logger(),
+      "Applying [%lu] proposal(s), [%lu] rejection(s) and [%lu] forfeit(s) "
+      "that arrived before the notice of negotiation [%lu]",
+      early.proposals.size(), early.rejections.size(), early.forfeits.size(),
+      conflict_version);
+
+    for (auto& m : early.proposals)
+      room.cached_proposals.push_back(std::move(m));
+    for (auto& m : early.rejections)
+      room.cached_rejections.push_back(std::move(m));
+    for (auto& m : early.forfeits)
+      room.cached_forfeits.push_back(std::move(m));
+
+    early_messages.erase(it);
+
+    // The tables this returns will also be reached when the caller walks the
+    // negotiation from its root tables, so we let that walk respond to them.
+    room.check_cache(*negotiators);
+  }
+
   Implementation(
     rclcpp::Node& node_,
     std::shared_ptr<const rmf_traffic::schedule::Snappable> viewer_,
@@ -525,6 +631,10 @@ public:
         }
       }
     }
+    else
+    {
+      apply_early_messages(msg.conflict_version, room);
+    }
 
     if (!relevant)
     {
@@ -547,7 +657,9 @@ public:
     const auto negotiate_it = negotiations.find(msg.conflict_version);
     if (negotiate_it == negotiations.end())
     {
-      // This negotiation has probably been completed already
+      // Either this negotiation has been completed already or its notice has
+      // not reached us yet. Keep the proposal in case it is the latter.
+      stash_early(msg.conflict_version, "proposal").proposals.push_back(msg);
       return;
     }
 
@@ -612,9 +724,9 @@ public:
     const auto negotiate_it = negotiations.find(msg.conflict_version);
     if (negotiate_it == negotiations.end())
     {
-      // We don't need to worry about caching an unknown rejection, because it
-      // is impossible for a proposal that was produced by this negotiation
-      // instance to be rejected without us being aware of that proposal.
+      // Another node may reject a proposal before the notice of this
+      // negotiation reaches us, so keep it in case the notice is on its way.
+      stash_early(msg.conflict_version, "rejection").rejections.push_back(msg);
       return;
     }
 
@@ -670,9 +782,9 @@ public:
     const auto negotiate_it = negotiations.find(msg.conflict_version);
     if (negotiate_it == negotiations.end())
     {
-      // We don't need to worry about caching an unknown rejection, because it
-      // is impossible for a proposal that was produced by this negotiation
-      // instance to be rejected without us being aware of that proposal.
+      // Another node may forfeit before the notice of this negotiation reaches
+      // us, so keep it in case the notice is on its way.
+      stash_early(msg.conflict_version, "forfeit").forfeits.push_back(msg);
       return;
     }
 
@@ -764,7 +876,9 @@ public:
     const auto negotiate_it = negotiations.find(msg.conflict_version);
     if (negotiate_it == negotiations.end())
     {
-      // We don't need to worry about concluding unknown negotiations
+      // We don't need to worry about concluding unknown negotiations, but any
+      // messages we were holding for it will never be needed.
+      early_messages.erase(msg.conflict_version);
       return;
     }
 
