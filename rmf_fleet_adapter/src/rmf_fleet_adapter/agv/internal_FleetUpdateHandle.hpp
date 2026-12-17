@@ -568,7 +568,8 @@ public:
     auto reliable_transient_qos =
       rclcpp::ServicesQoS().keep_last(20).transient_local();
 
-    // Publish DispatchAck
+    // The subscription can publish an ack as soon as it receives a retained
+    // transient-local command, so create the publisher first.
     handle->_pimpl->dispatch_ack_pub =
       handle->_pimpl->node->create_publisher<DispatchAck>(
       DispatchAckTopicName, reliable_transient_qos);

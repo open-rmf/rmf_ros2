@@ -243,6 +243,7 @@ public:
     if (!node)
       return;
 
+    // Create the timer before mirror_update_sub: handle_update resets it.
     update_timer = node->create_wall_timer(
       20s,
       [this]() -> void
