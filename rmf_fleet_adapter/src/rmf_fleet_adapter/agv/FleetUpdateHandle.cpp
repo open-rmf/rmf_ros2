@@ -48,6 +48,7 @@
 
 #include <rmf_task_sequence/phases/SimplePhase.hpp>
 
+#include <algorithm>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -685,6 +686,19 @@ void FleetUpdateHandle::Implementation::bid_notice_cb(
 }
 
 //==============================================================================
+struct FleetUpdateHandle::Implementation::Reassignment
+{
+  struct Callbacks
+  {
+    std::function<void()> on_success;
+    std::function<void(std::vector<std::string>)> on_failure;
+    std::string award_id;
+  };
+
+  std::vector<Callbacks> callbacks;
+};
+
+//==============================================================================
 void FleetUpdateHandle::Implementation::dispatch_command_cb(
   const DispatchCmdMsg::SharedPtr msg)
 {
@@ -700,9 +714,18 @@ void FleetUpdateHandle::Implementation::dispatch_command_cb(
   DispatchAck dispatch_ack;
   dispatch_ack.success = false;
   dispatch_ack.dispatch_id = msg->dispatch_id;
+  const auto matches_task = [&task_id](const auto& request)
+    {
+      return request->booking()->id() == task_id;
+    };
+
   if (msg->type == DispatchCmdMsg::TYPE_AWARD)
   {
-    last_bid_assignment = task_id;
+    // Let the pending assignment finish before acknowledging an award retry.
+    if (std::any_of(
+        unassigned_requests.begin(), unassigned_requests.end(), matches_task))
+      return;
+
     const auto task_it = bid_notice_assignments.find(task_id);
     if (task_it == bid_notice_assignments.end())
     {
@@ -758,11 +781,8 @@ void FleetUpdateHandle::Implementation::dispatch_command_cb(
     auto assignments = std::move(task_it->second);
     bid_notice_assignments.erase(task_it);
 
-    // Here we make sure none of the tasks in the assignments has already begun
-    // execution. If so, we replan assignments until a valid set is obtained
-    // and only then update the task manager queues
-    bool valid_assignments = is_valid_assignments(assignments);
-    if (!valid_assignments)
+    // Replan if the bid no longer matches the robots or their pending work.
+    if (!is_valid_assignments(assignments, nullptr, task_id))
     {
       rmf_task::ConstRequestPtr request;
       for (const auto& [_, queue] : assignments)
@@ -843,22 +863,12 @@ void FleetUpdateHandle::Implementation::dispatch_command_cb(
           msg.errors.push_back(
             make_error_str(9, "Not feasible", std::move(error_str)));
           self->_pimpl->dispatch_ack_pub->publish(msg);
-        });
+        },
+        task_id);
     }
     else
     {
-      for (const auto& [context, queue] : assignments)
-      {
-        context->task_manager()->set_queue(queue);
-      }
-
-      // Any unassigned requests would have been collected by the aggregator and
-      // given an assignment while calculating this bid. As long as
-      // is_valid_assignments was able to pass, then all tasks have been
-      // assigned to properly commissioned robots.
-      unassigned_requests.clear();
-
-      current_assignment_cost = compute_cost(assignments);
+      apply_assignments(assignments);
       dispatch_ack.success = true;
       dispatch_ack_pub->publish(dispatch_ack);
 
@@ -870,15 +880,23 @@ void FleetUpdateHandle::Implementation::dispatch_command_cb(
   }
   else if (msg->type == DispatchCmdMsg::TYPE_REMOVE)
   {
-    const auto bid_it = bid_notice_assignments.find(task_id);
-    if (bid_it != bid_notice_assignments.end())
+    const bool had_bid = bid_notice_assignments.erase(task_id) > 0;
+    const auto removed = std::remove_if(
+      unassigned_requests.begin(), unassigned_requests.end(), matches_task);
+    if (removed != unassigned_requests.end())
     {
-      // The task was still in the bid notice assignments, so it was never
-      // actually assigned to a robot. We will just delete it from this map
-      // and we're done.
-      bid_notice_assignments.erase(bid_it);
+      unassigned_requests.erase(removed, unassigned_requests.end());
+      if (const auto pending = reassignment.lock())
+      {
+        // The outstanding job will revalidate without the canceled request.
+        auto& callbacks = pending->callbacks;
+        const auto canceled = std::remove_if(
+          callbacks.begin(), callbacks.end(),
+          [&task_id](const auto& cb) { return cb.award_id == task_id; });
+        callbacks.erase(canceled, callbacks.end());
+      }
     }
-    else
+    else if (!had_bid)
     {
       bool task_was_found = false;
       // Make sure the task isn't running in any of the task managers
@@ -957,8 +975,9 @@ double FleetUpdateHandle::Implementation::compute_cost(
 
 //==============================================================================
 auto FleetUpdateHandle::Implementation::is_valid_assignments(
-  TaskAssignments& assignments,
-  std::string* report_error) const -> bool
+  const TaskAssignments& assignments,
+  std::string* report_error,
+  const std::string& award_id) const -> bool
 {
   std::unordered_set<std::string> executed_tasks;
   for (const auto& [context, mgr] : task_managers)
@@ -967,20 +986,35 @@ auto FleetUpdateHandle::Implementation::is_valid_assignments(
     executed_tasks.insert(tasks.begin(), tasks.end());
   }
 
+  std::unordered_set<std::string> assigned_task_ids;
+  std::unordered_set<std::string> pending_task_ids;
+  if (!award_id.empty())
+    pending_task_ids.insert(award_id);
+
   for (const auto& [context, queue] : assignments)
   {
     for (const auto& a : queue)
     {
-      if (executed_tasks.find(a.request()->booking()->id()) !=
-        executed_tasks.end())
+      const auto& booking = a.request()->booking();
+      if (!booking->automatic())
+        assigned_task_ids.insert(booking->id());
+
+      if (executed_tasks.find(booking->id()) != executed_tasks.end())
       {
         if (report_error)
         {
-          *report_error = "task [" + a.request()->booking()->id()
+          *report_error = "task [" + booking->id()
             + "] already began executing";
         }
         return false;
       }
+    }
+
+    const auto manager_it = task_managers.find(context);
+    if (manager_it != task_managers.end())
+    {
+      for (const auto& request : manager_it->second->dispatched_requests())
+        pending_task_ids.insert(request->booking()->id());
     }
 
     if (!queue.empty())
@@ -997,7 +1031,7 @@ auto FleetUpdateHandle::Implementation::is_valid_assignments(
         return false;
       }
 
-      if (task_managers.find(context) == task_managers.end())
+      if (manager_it == task_managers.end())
       {
         if (report_error)
         {
@@ -1011,124 +1045,139 @@ auto FleetUpdateHandle::Implementation::is_valid_assignments(
     }
   }
 
+  for (const auto& request : unassigned_requests)
+  {
+    if (!request->booking()->automatic())
+      pending_task_ids.insert(request->booking()->id());
+  }
+
+  // Extra tasks may have been canceled or moved to an untouched queue.
+  if (assigned_task_ids != pending_task_ids)
+  {
+    if (report_error)
+      *report_error = "the pending dispatched tasks changed";
+
+    return false;
+  }
+
   return true;
+}
+
+//==============================================================================
+void FleetUpdateHandle::Implementation::apply_assignments(
+  const TaskAssignments& assignments)
+{
+  for (const auto& [context, queue] : assignments)
+    context->task_manager()->set_queue(queue);
+
+  // A validated bid can also complete a pending handover.
+  unassigned_requests.clear();
+  current_assignment_cost = compute_cost(assignments);
+
+  if (const auto pending = reassignment.lock())
+  {
+    reassignment.reset();
+    for (const auto& cb : pending->callbacks)
+      cb.on_success();
+  }
 }
 
 //==============================================================================
 void FleetUpdateHandle::Implementation::reassign_dispatched_tasks(
   std::function<void()> on_success,
-  std::function<void(std::vector<std::string>)> on_failure)
+  std::function<void(std::vector<std::string>)> on_failure,
+  std::string award_id)
+{
+  Reassignment::Callbacks callbacks{
+    std::move(on_success), std::move(on_failure), std::move(award_id)};
+  if (const auto pending = reassignment.lock())
+  {
+    pending->callbacks.push_back(std::move(callbacks));
+    return;
+  }
+
+  auto pending = std::make_shared<Reassignment>();
+  pending->callbacks.push_back(std::move(callbacks));
+  reassignment = pending;
+  plan_reassignment(pending);
+}
+
+//==============================================================================
+void FleetUpdateHandle::Implementation::plan_reassignment(
+  const std::shared_ptr<Reassignment>& pending)
 {
   auto expectations = aggregate_expectations();
+  if (pending->callbacks.empty() && expectations.pending_requests.empty())
+  {
+    reassignment.reset();
+    return;
+  }
+
+  const auto on_plan_received =
+    [w = weak_self, pending, requests = expectations.pending_requests](
+      const AllocateTasks::Result& result)
+    {
+      const auto self = w.lock();
+      if (!self || self->_pimpl->reassignment.lock() != pending)
+        return;
+
+      auto& impl = *self->_pimpl;
+      std::string error;
+      if (result.assignments)
+      {
+        if (impl.is_valid_assignments(*result.assignments, &error))
+          return impl.apply_assignments(*result.assignments);
+      }
+      else if (requests != impl.aggregate_expectations().pending_requests)
+      {
+        // A failure only applies to the requests that were actually planned.
+        error = "the pending requests changed";
+      }
+      else
+      {
+        impl.reassignment.reset();
+        for (const auto& cb : pending->callbacks)
+          cb.on_failure(result.errors);
+
+        return;
+      }
+
+      RCLCPP_WARN(
+        impl.node->get_logger(),
+        "Redoing task reassignment for fleet [%s] because %s.",
+        impl.name.c_str(), error.c_str());
+      impl.plan_reassignment(pending);
+    };
+
   if (expectations.states.empty() && !expectations.pending_requests.empty())
   {
-    // If there are no robots that can perform any tasks but there are pending
-    // requests, then we should immediately assume failure.
     worker.schedule(
-      [on_failure](const auto&)
+      [on_plan_received](const auto&)
       {
-        on_failure({"no more robots available"});
+        const auto error = make_error_str(
+          9, "Not feasible", "no more robots available");
+        on_plan_received({std::nullopt, {error}});
       });
     return;
   }
 
-  auto on_plan_received = [
-    on_success,
-    on_failure,
-    w = weak_self,
-    initial_last_bid_assignment = last_bid_assignment
-    ](TaskAssignments assignments)
-    {
-      const auto self = w.lock();
-      if (!self)
-        return;
-
-      const bool new_task_came_in =
-        initial_last_bid_assignment != self->_pimpl->last_bid_assignment;
-
-      std::string error;
-      const bool valid_assignments =
-        !new_task_came_in
-        && self->_pimpl->is_valid_assignments(assignments, &error);
-
-      if (!valid_assignments)
-      {
-        // We need to replan because some important aspect of the planning
-        // problem has changed since we originally tried to reassign.
-        if (new_task_came_in)
-        {
-          RCLCPP_WARN(
-            self->_pimpl->node->get_logger(),
-            "Redoing task reassignment for fleet [%s] because a new task was "
-            "dispatched while the reassignment was being calculated.",
-            self->_pimpl->name.c_str());
-        }
-        else
-        {
-          RCLCPP_WARN(
-            self->_pimpl->node->get_logger(),
-            "Redoing task reassignment for fleet [%s] because %s.",
-            self->_pimpl->name.c_str(),
-            error.c_str());
-        }
-
-        self->_pimpl->reassign_dispatched_tasks(on_success, on_failure);
-        return;
-      }
-
-      for (const auto& [context, queue] : assignments)
-      {
-        context->task_manager()->set_queue(queue);
-      }
-
-      // All requests should be assigned now, no matter which robot they were
-      // originally assigned to, so we can clear this buffer.
-      //
-      // As long as no new tasks were dispatched to this fleet (verified by the
-      // new_task_came_in check), any tasks that might have been previously
-      // unassigned will be accounted for in the current set of assignments.
-      self->_pimpl->unassigned_requests.clear();
-
-      self->_pimpl->current_assignment_cost =
-        self->_pimpl->compute_cost(assignments);
-
-      on_success();
-    };
-
   reassignment_worker.schedule(
     [
       on_plan_received,
-      on_failure,
       expectations = std::move(expectations),
       task_planner = *task_planner,
       node = node,
       worker = worker
     ](const auto&)
     {
-      std::vector<std::string> errors;
-      const auto replan_results = AllocateTasks(
-        nullptr, expectations, task_planner, node)
-      .run(errors);
-
-      if (replan_results.has_value())
-      {
-        worker.schedule(
-          [
-            assignments = std::move(*replan_results),
-            on_plan_received
-          ](const auto&)
-          {
-            on_plan_received(assignments);
-          });
-      }
-      else
-      {
-        worker.schedule(
-          [errors = std::move(errors), on_failure](const auto&)
-          {
-            on_failure(errors);
-          });
-      }
+      AllocateTasks::Result result;
+      result.assignments = AllocateTasks(
+        nullptr, expectations, task_planner, node).run(result.errors);
+      worker.schedule(
+        [result = std::move(result), on_plan_received](const auto&)
+        {
+          on_plan_received(result);
+        });
     });
 }
 

@@ -36,6 +36,8 @@
 #include "events/ResponsiveWait.hpp"
 #include "events/EmergencyPullover.hpp"
 
+#include <algorithm>
+
 #include <rmf_api_msgs/schemas/task_state_update.hpp>
 #include <rmf_api_msgs/schemas/task_state.hpp>
 #include <rmf_api_msgs/schemas/task_log_update.hpp>
@@ -1102,48 +1104,27 @@ void TaskManager::reassign_dispatched_requests(
         }
       }
 
+      auto& fleet_impl = agv::FleetUpdateHandle::Implementation::get(*fleet);
+      auto& unassigned = fleet_impl.unassigned_requests;
       std::stringstream ss_requests;
-      if (assignments.empty())
+      for (const auto& a : assignments)
       {
-        ss_requests << "No tasks were assigned to the robot.";
-      }
-      else
-      {
-        ss_requests << "The following tasks will be canceled:";
-        for (const auto& a : assignments)
-        {
-          ss_requests << "\n -- " << a.request()->booking()->id();
-        }
+        // A dispatch removal may have already withdrawn this request.
+        const auto it = std::find(
+          unassigned.begin(), unassigned.end(), a.request());
+        if (it == unassigned.end())
+          continue;
+
+        unassigned.erase(it);
+        ss_requests << "\n -- " << a.request()->booking()->id();
+        self->_publish_canceled_pending_task(a, {"Failure to reassign"});
+        self->_register_executed_task(a.request()->booking()->id());
       }
 
       RCLCPP_ERROR(
         node->get_logger(),
-        "Failed to reassign tasks for [%s]. Reasons for failure:%s",
-        ss_requests.str().c_str(),
-        ss_errors.str().c_str());
-
-      auto& fleet_impl = agv::FleetUpdateHandle::Implementation::get(*fleet);
-      auto& unassigned = fleet_impl.unassigned_requests;
-      const auto r_it = std::remove_if(
-        unassigned.begin(),
-        unassigned.end(),
-        [&assignments](const auto& r)
-        {
-          return std::find_if(
-            assignments.begin(),
-            assignments.end(),
-            [r](const auto& a)
-            {
-              return a.request() == r;
-            }) != assignments.end();
-        });
-      unassigned.erase(r_it, unassigned.end());
-
-      for (const auto& a : assignments)
-      {
-        self->_publish_canceled_pending_task(a, {"Failure to reassign"});
-        self->_register_executed_task(a.request()->booking()->id());
-      }
+        "Failed to reassign tasks for [%s]. Canceled tasks:%s. Reasons:%s",
+        name.c_str(), ss_requests.str().c_str(), ss_errors.str().c_str());
 
       on_failure(errors);
     });
