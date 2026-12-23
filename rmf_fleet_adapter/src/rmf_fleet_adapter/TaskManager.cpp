@@ -151,6 +151,13 @@ TaskManagerPtr TaskManager::make(
                 {"emergency notice topic"}, mgr->_context->now());
             }
           }
+          else if (mgr->_emergency_pullover_interrupt_token.has_value())
+          {
+            // The emergency ended before the pullover began, for example
+            // because the active phase cannot be interrupted. No pullover will
+            // finish and resume the task, so release the interruption here.
+            mgr->_resume_from_emergency();
+          }
         }
       }
     });
