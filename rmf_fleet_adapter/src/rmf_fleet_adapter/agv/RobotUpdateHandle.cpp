@@ -1361,11 +1361,20 @@ void ScheduleOverride::overridden_update(
     {
       const double total_delta_yaw =
         rmf_utils::wrap_to_pi(wp1.position()[2] - wp0.position()[2]);
-      const double remaining_delta_yaw =
-        rmf_utils::wrap_to_pi(wp1.position()[2] - location[2]);
-      const double s = remaining_delta_yaw / total_delta_yaw;
-      const double dt = rmf_traffic::time::to_seconds(wp1.time() - wp0.time());
-      t_expected += rmf_traffic::time::from_seconds(s*dt);
+      if (std::abs(total_delta_yaw) > 1e-6)
+      {
+        const double remaining_delta_yaw =
+          rmf_utils::wrap_to_pi(wp1.position()[2] - location[2]);
+        const double s = remaining_delta_yaw / total_delta_yaw;
+        const double dt = rmf_traffic::time::to_seconds(wp1.time() - wp0.time());
+        t_expected += rmf_traffic::time::from_seconds(s*dt);
+      }
+      else
+      {
+        const auto t_min = std::min(wp0.time(), wp1.time());
+        const auto t_max = std::max(wp0.time(), wp1.time());
+        t_expected = std::clamp(now, t_min, t_max);
+      }
     }
     const auto delay = now - t_expected;
     context->itinerary().cumulative_delay(plan_id, delay, delay_thresh);

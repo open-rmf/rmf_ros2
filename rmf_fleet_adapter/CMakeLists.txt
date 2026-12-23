@@ -147,6 +147,7 @@ if (BUILD_TESTING)
       test/tasks/test_Loop.cpp
       test/test_Task.cpp
       test/test_reached_checkpoint.cpp
+      test/test_ScheduleOverride.cpp
     TIMEOUT 300
   )
   target_include_directories(test_rmf_fleet_adapter
