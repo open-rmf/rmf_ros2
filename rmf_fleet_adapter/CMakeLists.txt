@@ -517,8 +517,14 @@ install(
     open_lanes
     close_lanes
     interrupt_robot
-    robot_state_aggregator_main
   RUNTIME DESTINATION lib/rmf_fleet_adapter
+)
+
+install(
+  TARGETS robot_state_aggregator_main
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin
 )
 
 # -----------------------------------------------------------------------------
