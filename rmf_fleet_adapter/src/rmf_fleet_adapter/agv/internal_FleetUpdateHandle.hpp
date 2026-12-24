@@ -363,10 +363,8 @@ public:
   // Map to store task id with assignments for BidNotice
   std::unordered_map<std::string, TaskAssignments> bid_notice_assignments = {};
 
-  // This is checked before and after the task reassignment procedure to ensure
-  // that no new task came in from the dispatcher while the reassignment was
-  // being calculated.
-  std::string last_bid_assignment = {};
+  struct Reassignment;
+  std::weak_ptr<Reassignment> reassignment = {};
   std::vector<rmf_task::ConstRequestPtr> unassigned_requests = {};
   rxcpp::schedulers::worker reassignment_worker = {};
 
@@ -906,16 +904,22 @@ public:
 
   Expectations aggregate_expectations() const;
 
-  /// Helper function to check if assignments are valid. An assignment set is
-  /// invalid if one of the assignments has already begun execution.
+  /// Check robot eligibility and execution history, and match dispatched
+  /// tasks against the queues being replaced, pending requests and new award.
   bool is_valid_assignments(
-    TaskAssignments& assignments,
-    std::string* report_error = nullptr) const;
+    const TaskAssignments& assignments,
+    std::string* report_error = nullptr,
+    const std::string& award_id = {}) const;
+
+  void apply_assignments(const TaskAssignments& assignments);
 
   void reassign_dispatched_tasks(
     std::function<void()> on_success,
     // argument is a vector of error messages from the planner
-    std::function<void(std::vector<std::string>)> on_failure);
+    std::function<void(std::vector<std::string>)> on_failure,
+    std::string award_id = {});
+
+  void plan_reassignment(const std::shared_ptr<Reassignment>& pending);
 
   void publish_fleet_state_topic() const;
 
