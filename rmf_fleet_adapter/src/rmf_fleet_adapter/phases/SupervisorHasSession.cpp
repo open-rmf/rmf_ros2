@@ -17,6 +17,8 @@
 
 #include "SupervisorHasSession.hpp"
 
+#include <algorithm>
+
 namespace rmf_fleet_adapter {
 namespace phases {
 
