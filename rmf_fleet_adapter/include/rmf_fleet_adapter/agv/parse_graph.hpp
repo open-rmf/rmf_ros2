@@ -28,8 +28,11 @@ namespace agv {
 
 /// Parse the graph described by a yaml file.
 ///
-/// \warning This will throw a std::runtime_error if the file has a syntax
-/// error.
+/// \note `filename` must be a resolved filesystem path; shell expansions such
+/// as a leading `~` are not performed.
+///
+/// \warning This will throw a std::runtime_error if the file cannot be loaded
+/// or has a syntax error.
 rmf_traffic::agv::Graph parse_graph(
   const std::string& filename,
   const rmf_traffic::agv::VehicleTraits& vehicle_traits);

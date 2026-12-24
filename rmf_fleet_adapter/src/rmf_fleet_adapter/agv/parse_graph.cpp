@@ -20,6 +20,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <iostream>
+#include <stdexcept>
 
 namespace rmf_fleet_adapter {
 namespace agv {
@@ -31,7 +32,28 @@ rmf_traffic::agv::Graph parse_graph(
   const std::string& graph_file,
   const rmf_traffic::agv::VehicleTraits& vehicle_traits)
 {
-  const YAML::Node graph_config = YAML::LoadFile(graph_file);
+  YAML::Node graph_config;
+  try
+  {
+    graph_config = YAML::LoadFile(graph_file);
+  }
+  catch (const YAML::BadFile& e)
+  {
+    std::string msg = "Failed to open graph file [" + graph_file + "]: "
+      + e.what();
+    if (!graph_file.empty() && graph_file.front() == '~')
+    {
+      msg += ". Note that shell path expansion (such as '~') is not performed;"
+        " please provide a resolved filesystem path.";
+    }
+    throw std::runtime_error(msg);
+  }
+  catch (const YAML::ParserException& e)
+  {
+    throw std::runtime_error(
+      "Failed to parse graph file [" + graph_file + "]: " + e.what());
+  }
+
   if (!graph_config)
   {
     throw std::runtime_error("Failed to load graph file [" + graph_file + "]");
