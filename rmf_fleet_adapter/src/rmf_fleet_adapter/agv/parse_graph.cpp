@@ -39,14 +39,8 @@ rmf_traffic::agv::Graph parse_graph(
   }
   catch (const YAML::BadFile& e)
   {
-    std::string msg = "Failed to open graph file [" + graph_file + "]: "
-      + e.what();
-    if (!graph_file.empty() && graph_file.front() == '~')
-    {
-      msg += ". Note that shell path expansion (such as '~') is not performed;"
-        " please provide a resolved filesystem path.";
-    }
-    throw std::runtime_error(msg);
+    throw std::runtime_error(
+      "Failed to open graph file [" + graph_file + "]: " + e.what());
   }
   catch (const YAML::ParserException& e)
   {

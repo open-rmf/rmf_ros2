@@ -87,7 +87,7 @@ SCENARIO("parse_graph reports clear errors for invalid graph files",
   WHEN("the file path uses a leading tilde")
   {
     const std::string tilde_path = "~/nonexistent/rmf_test_graph_257.yaml";
-    THEN("it throws std::runtime_error noting expansion is not performed")
+    THEN("it throws std::runtime_error containing the file path")
     {
       try
       {
@@ -98,7 +98,7 @@ SCENARIO("parse_graph reports clear errors for invalid graph files",
       {
         const std::string what = e.what();
         CHECK(what.find(tilde_path) != std::string::npos);
-        CHECK(what.find("expansion") != std::string::npos);
+        CHECK(what.find("Failed to open graph file") != std::string::npos);
       }
     }
   }

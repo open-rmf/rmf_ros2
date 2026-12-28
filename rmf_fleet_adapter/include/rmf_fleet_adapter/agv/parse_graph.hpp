@@ -28,8 +28,8 @@ namespace agv {
 
 /// Parse the graph described by a yaml file.
 ///
-/// \note `filename` must be a resolved filesystem path; shell expansions such
-/// as a leading `~` are not performed.
+/// \note `filename` must be a resolved filesystem path; shell expansions are
+/// not performed.
 ///
 /// \warning This will throw a std::runtime_error if the file cannot be loaded
 /// or has a syntax error.
