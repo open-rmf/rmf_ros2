@@ -124,6 +124,12 @@ void Auctioneer::Implementation::receive_response(const BidResponseMsg& msg)
       response.errors.size());
   }
 
+  // Ignore responses until this task's bid notice has been published.
+  // A queued task can sit at the front of the queue while the previous
+  // award is still waiting for its acknowledgement.
+  if (!open_bid_queue.front().notice_published)
+    return;
+
   // check if bidding task is initiated by the auctioneer previously
   // add submitted proposal to the current bidding tasks list
   if (open_bid_queue.front().bid_notice.task_id == id)
@@ -142,6 +148,13 @@ void Auctioneer::Implementation::finish_bidding_process()
 
   if (bidding_in_process)
   {
+    // bidding_in_process stays true from the notice until
+    // ready_for_next_bid(). During that wait the next queued task can
+    // already be at the front, but its auction has not started. Judging
+    // it against the time it was queued would fail it with no bids.
+    if (!front_task.notice_published)
+      return;
+
     if (determine_winner(front_task))
     {
       open_bid_queue.pop();
@@ -155,6 +168,7 @@ void Auctioneer::Implementation::finish_bidding_process()
       front_task.bid_notice.task_id.c_str());
     open_bid_queue.front().start_time =
       node_clock_interface->get_clock()->now();
+    open_bid_queue.front().notice_published = true;
     bid_notice_pub->publish(front_task.bid_notice);
     bidding_in_process = true;
   }
