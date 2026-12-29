@@ -52,6 +52,7 @@ public:
     BidNoticeMsg bid_notice;
     builtin_interfaces::msg::Time start_time;
     std::vector<bidding::Response> responses;
+    bool notice_published = false;
   };
 
   bool bidding_in_process = false;
