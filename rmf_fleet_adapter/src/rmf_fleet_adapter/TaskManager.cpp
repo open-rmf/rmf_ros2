@@ -71,6 +71,8 @@
 #include <rmf_api_msgs/schemas/estimate_robot_task_request.hpp>
 #include <rmf_api_msgs/schemas/estimate_robot_task_response.hpp>
 
+#include <algorithm>
+
 namespace rmf_fleet_adapter {
 
 //==============================================================================

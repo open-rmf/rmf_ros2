@@ -103,6 +103,9 @@ void Auctioneer::Implementation::request_bid(
 //==============================================================================
 void Auctioneer::Implementation::receive_response(const BidResponseMsg& msg)
 {
+  if (open_bid_queue.empty())
+    return;
+
   const auto id = msg.task_id;
 
   const auto response = convert(msg);

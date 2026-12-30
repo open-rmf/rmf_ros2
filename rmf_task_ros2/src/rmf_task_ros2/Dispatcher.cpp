@@ -22,6 +22,8 @@
 
 #include <rclcpp/node.hpp>
 #include <rclcpp/executors/single_threaded_executor.hpp>
+#include <rcl_interfaces/msg/integer_range.hpp>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 
 #include <rmf_task_msgs/msg/task_description.hpp>
 #include <rmf_task_msgs/msg/task_profile.hpp>
@@ -50,6 +52,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <random>
 #include <unordered_set>
@@ -231,10 +234,30 @@ public:
     bidding_time_window = rmf_traffic_ros2::convert(
       rmf_traffic::time::from_seconds(bidding_time_window_param));
 
+    rcl_interfaces::msg::ParameterDescriptor terminated_tasks_desc;
+    terminated_tasks_desc.description =
+      "Maximum number of finished dispatch states to retain (must be >= 1)";
+    terminated_tasks_desc.read_only = true;
+    rcl_interfaces::msg::IntegerRange terminated_tasks_range;
+    terminated_tasks_range.from_value = 1;
+    terminated_tasks_range.to_value = std::numeric_limits<int64_t>::max();
+    terminated_tasks_range.step = 1;
+    terminated_tasks_desc.integer_range = {terminated_tasks_range};
+
+    const int64_t terminated_tasks_max_size_param =
+      node->declare_parameter<int64_t>(
+      "terminated_tasks_max_size", 100, terminated_tasks_desc);
+    if (terminated_tasks_max_size_param < 1)
+    {
+      const std::string err_msg =
+        "Parameter 'terminated_tasks_max_size' must be >= 1, got "
+        + std::to_string(terminated_tasks_max_size_param);
+      throw rclcpp::exceptions::InvalidParameterValueException(err_msg);
+    }
     terminated_tasks_max_size =
-      node->declare_parameter<int>("terminated_tasks_max_size", 100);
+      static_cast<std::size_t>(terminated_tasks_max_size_param);
     RCLCPP_INFO(node->get_logger(),
-      " Declared Terminated Tasks Max Size Param as: %lu",
+      " Declared Terminated Tasks Max Size Param as: %zu",
       terminated_tasks_max_size);
     publish_active_tasks_period =
       node->declare_parameter<int>("publish_active_tasks_period", 2);
@@ -913,10 +936,13 @@ public:
   void move_to_finished(const std::string& task_id)
   {
     const auto active_it = active_dispatch_states.find(task_id);
+    if (active_it == active_dispatch_states.end())
+      return;
 
     // TODO(MXG): We can make this more efficient by having a queue of
     // finished dispatch state IDs in chronological order
-    if (finished_dispatch_states.size() >= terminated_tasks_max_size)
+    if (!finished_dispatch_states.empty()
+      && finished_dispatch_states.size() >= terminated_tasks_max_size)
     {
       auto check_it = finished_dispatch_states.begin();
       auto oldest_it = check_it++;
