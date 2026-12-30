@@ -132,19 +132,22 @@ std::vector<ScheduleNode::ConflictSet> get_conflicts(
         if (vc->route->should_ignore(participant, plan_id))
           continue;
 
+        // A dependency only exempts the part of a route that waits for the
+        // other participant to reach a checkpoint, so it is passed to the
+        // conflict check instead of exempting the whole pair. Fleet adapters
+        // add a dependency past the end of every route that accommodates
+        // another participant, so skipping the pair would stop the schedule
+        // from noticing any later conflict between them, such as one caused
+        // by a delay.
         const auto* dep_v =
           vc->route->check_dependencies(participant, plan_id, r);
-        if (dep_v)
-          continue;
 
         const auto* dep_u =
           route->check_dependencies(vc->participant, vc->plan_id, vc->route_id);
-        if (dep_u)
-          continue;
 
         const auto found_conflict = rmf_traffic::DetectConflict::between(
-          vc->description.profile(), vc->route->trajectory(), nullptr,
-          description->profile(), route->trajectory(), nullptr);
+          vc->description.profile(), vc->route->trajectory(), dep_v,
+          description->profile(), route->trajectory(), dep_u);
         if (found_conflict.has_value())
         {
           conflicts.push_back({participant, vc->participant});
