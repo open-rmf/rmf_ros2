@@ -35,6 +35,8 @@
 
 #include <rmf_utils/RateLimiter.hpp>
 
+#include <algorithm>
+
 using namespace std::chrono_literals;
 
 namespace rmf_traffic_ros2 {

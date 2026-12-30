@@ -265,4 +265,137 @@ SCENARIO(
   CHECK(dispatcher->active_dispatches().size() == num_requests);
 }
 
+//==============================================================================
+SCENARIO(
+  "terminated_tasks_max_size must be at least 1",
+  "[Dispatcher]")
+{
+  const auto rcl_context = std::make_shared<rclcpp::Context>();
+  rcl_context->init(0, nullptr);
+
+  WHEN("terminated_tasks_max_size is 0")
+  {
+    const auto node = std::make_shared<rclcpp::Node>(
+      "test_zero_terminated_tasks_dispatcher",
+      rclcpp::NodeOptions()
+      .context(rcl_context)
+      .parameter_overrides(
+        {
+          rclcpp::Parameter("terminated_tasks_max_size", 0)
+        }));
+
+    CHECK_THROWS_AS(
+      Dispatcher::make(node),
+      rclcpp::exceptions::InvalidParameterValueException);
+  }
+
+  WHEN("terminated_tasks_max_size is negative")
+  {
+    const auto node = std::make_shared<rclcpp::Node>(
+      "test_negative_terminated_tasks_dispatcher",
+      rclcpp::NodeOptions()
+      .context(rcl_context)
+      .parameter_overrides(
+        {
+          rclcpp::Parameter("terminated_tasks_max_size", -5)
+        }));
+
+    CHECK_THROWS_AS(
+      Dispatcher::make(node),
+      rclcpp::exceptions::InvalidParameterValueException);
+  }
+
+  WHEN("terminated_tasks_max_size uses default descriptor")
+  {
+    const auto node = std::make_shared<rclcpp::Node>(
+      "test_default_terminated_tasks_dispatcher",
+      rclcpp::NodeOptions().context(rcl_context));
+
+    const auto dispatcher = Dispatcher::make(node);
+    const auto descriptor =
+      node->describe_parameter("terminated_tasks_max_size");
+    CHECK(descriptor.read_only);
+    REQUIRE(descriptor.integer_range.size() == 1);
+    CHECK(descriptor.integer_range[0].from_value == 1);
+    CHECK(descriptor.integer_range[0].step == 1);
+    CHECK(node->get_parameter("terminated_tasks_max_size").as_int() == 100);
+    const auto set_result = node->set_parameter(
+      rclcpp::Parameter("terminated_tasks_max_size", 0));
+    CHECK(!set_result.successful);
+  }
+
+  WHEN("terminated_tasks_max_size is 1")
+  {
+    const auto node = std::make_shared<rclcpp::Node>(
+      "test_min_terminated_tasks_dispatcher",
+      rclcpp::NodeOptions()
+      .context(rcl_context)
+      .parameter_overrides(
+        {
+          rclcpp::Parameter("terminated_tasks_max_size", 1)
+        }));
+
+    const auto dispatcher = Dispatcher::make(node);
+
+    rmf_task_msgs::msg::TaskDescription task_desc;
+    task_desc.task_type.type = rmf_task_msgs::msg::TaskType::TYPE_LOOP;
+
+    const auto id1 = dispatcher->submit_task(task_desc);
+    REQUIRE(id1.has_value());
+    REQUIRE(dispatcher->cancel_task(*id1));
+    CHECK(dispatcher->active_dispatches().empty());
+    REQUIRE(dispatcher->finished_dispatches().size() == 1);
+    CHECK(dispatcher->finished_dispatches().count(*id1) == 1);
+
+    const auto id2 = dispatcher->submit_task(task_desc);
+    REQUIRE(id2.has_value());
+    REQUIRE(dispatcher->cancel_task(*id2));
+    CHECK(dispatcher->active_dispatches().empty());
+    REQUIRE(dispatcher->finished_dispatches().size() == 1);
+    CHECK(dispatcher->finished_dispatches().count(*id1) == 0);
+    CHECK(dispatcher->finished_dispatches().count(*id2) == 1);
+  }
+
+  WHEN("terminated_tasks_max_size is 2")
+  {
+    const auto node = std::make_shared<rclcpp::Node>(
+      "test_two_terminated_tasks_dispatcher",
+      rclcpp::NodeOptions()
+      .context(rcl_context)
+      .parameter_overrides(
+        {
+          rclcpp::Parameter("terminated_tasks_max_size", 2)
+        }));
+
+    const auto dispatcher = Dispatcher::make(node);
+
+    rmf_task_msgs::msg::TaskDescription task_desc;
+    task_desc.task_type.type = rmf_task_msgs::msg::TaskType::TYPE_LOOP;
+
+    const auto id1 = dispatcher->submit_task(task_desc);
+    REQUIRE(id1.has_value());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const auto id2 = dispatcher->submit_task(task_desc);
+    REQUIRE(id2.has_value());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const auto id3 = dispatcher->submit_task(task_desc);
+    REQUIRE(id3.has_value());
+
+    REQUIRE(dispatcher->cancel_task(*id1));
+    REQUIRE(dispatcher->cancel_task(*id2));
+    REQUIRE(dispatcher->finished_dispatches().size() == 2);
+    CHECK(dispatcher->finished_dispatches().count(*id1) == 1);
+    CHECK(dispatcher->finished_dispatches().count(*id2) == 1);
+
+    REQUIRE(dispatcher->cancel_task(*id3));
+    CHECK(dispatcher->active_dispatches().empty());
+    REQUIRE(dispatcher->finished_dispatches().size() == 2);
+    CHECK(dispatcher->finished_dispatches().count(*id1) == 0);
+    CHECK(dispatcher->finished_dispatches().count(*id2) == 1);
+    CHECK(dispatcher->finished_dispatches().count(*id3) == 1);
+  }
+
+  rclcpp::shutdown(rcl_context);
+}
+
 } // namespace rmf_task_ros2
