@@ -157,6 +157,7 @@ public:
 
   void stop() final
   {
+    ++_stop_count;
     _timer.reset();
   }
 
@@ -187,12 +188,18 @@ public:
     _pause = on;
   }
 
+  std::size_t stop_count() const
+  {
+    return _stop_count;
+  }
+
 private:
   bool _active = false;
   bool _pause = false;
   std::shared_ptr<rmf_fleet_adapter::agv::Node> _node;
   rclcpp::TimerBase::SharedPtr _timer;
   std::size_t _current_waypoint_target = 0;
+  std::size_t _stop_count = 0;
   std::unordered_map<std::string, std::size_t> _dockings;
   std::unordered_map<std::size_t, std::size_t> _visited_wps;
   std::unordered_map<std::string, std::size_t> _dock_to_wp;
