@@ -15,6 +15,7 @@
  *
 */
 
+#include <rmf_task_ros2/StandardNames.hpp>
 #include <rmf_task_ros2/bidding/AsyncBidder.hpp>
 #include <rmf_task_ros2/bidding/Auctioneer.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -169,6 +170,47 @@ SCENARIO("Auction with 2 Bids", "[TwoBids]")
     REQUIRE(r_result_winner == "bidder2");
     REQUIRE(r_result_id == "bid2");
   }
+
+  rclcpp::shutdown(rcl_context);
+}
+
+//==============================================================================
+SCENARIO("Auctioneer ignores response when bid queue is empty", "[EmptyQueue]")
+{
+  const auto rcl_context = std::make_shared<rclcpp::Context>();
+  rcl_context->init(0, nullptr);
+  const auto node = rclcpp::Node::make_shared(
+    "test_empty_bid_queue", rclcpp::NodeOptions().context(rcl_context));
+
+  bool result_called = false;
+  auto auctioneer = Auctioneer::make(
+    node,
+    [&result_called](const auto&, const auto, const auto&)
+    {
+      result_called = true;
+    },
+    nullptr);
+
+  const auto qos = rclcpp::ServicesQoS().reliable();
+  auto response_pub = node->create_publisher<BidResponseMsg>(
+    rmf_task_ros2::BidResponseTopicName, qos);
+
+  std::promise<void> done;
+  auto done_future = done.get_future();
+  rclcpp::ExecutorOptions exec_options;
+  exec_options.context = rcl_context;
+  rclcpp::executors::SingleThreadedExecutor executor(exec_options);
+  executor.add_node(node);
+
+  BidResponseMsg late_response;
+  late_response.task_id = "late_bid";
+  late_response.has_proposal = false;
+  response_pub->publish(late_response);
+
+  executor.spin_until_future_complete(
+    done_future, rmf_traffic::time::from_seconds(0.5));
+
+  CHECK_FALSE(result_called);
 
   rclcpp::shutdown(rcl_context);
 }

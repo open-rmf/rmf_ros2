@@ -243,6 +243,14 @@ public:
     if (!node)
       return;
 
+    // Create the timer before mirror_update_sub: handle_update resets it.
+    update_timer = node->create_wall_timer(
+      20s,
+      [this]() -> void
+      {
+        handle_update_timeout();
+      });
+
     participants_info_sub = node->create_subscription<ParticipantsInfo>(
       ParticipantsInfoTopicName,
       rclcpp::SystemDefaultsQoS().reliable().keep_last(100).transient_local(),
@@ -264,13 +272,6 @@ public:
     // At this point we know we have the correct ID for our query
     require_query_validation = false;
     process_stashed_queries();
-
-    update_timer = node->create_wall_timer(
-      20s,
-      [this]() -> void
-      {
-        handle_update_timeout();
-      });
   }
 
   void handle_participants_info(const ParticipantsInfo::SharedPtr msg)
