@@ -1955,6 +1955,7 @@ void RobotContext::_check_door_supervisor(
     }
   }
 
+  bool supervisor_knows = false;
   for (const auto& door : state.all_sessions)
   {
     for (const auto& session : door.sessions)
@@ -1973,8 +1974,26 @@ void RobotContext::_check_door_supervisor(
               rmf_door_msgs::build<rmf_door_msgs::msg::DoorMode>()
               .value(rmf_door_msgs::msg::DoorMode::MODE_CLOSED)));
         }
+        else
+        {
+          supervisor_knows = true;
+        }
       }
     }
+  }
+
+  if (_holding_door.has_value() && !supervisor_knows)
+  {
+    // The door supervisor does not know that we are holding this door open, for
+    // example because it was restarted, so ask again.
+    _node->door_request()->publish(
+      rmf_door_msgs::build<rmf_door_msgs::msg::DoorRequest>()
+      .request_time(_node->now())
+      .requester_id(_requester_id)
+      .door_name(*_holding_door)
+      .requested_mode(
+        rmf_door_msgs::build<rmf_door_msgs::msg::DoorMode>()
+        .value(rmf_door_msgs::msg::DoorMode::MODE_OPEN)));
   }
 }
 

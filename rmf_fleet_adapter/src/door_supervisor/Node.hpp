@@ -76,6 +76,12 @@ private:
     std::string,
     std::unordered_map<std::string, rclcpp::Time>>;
   OpenRequestLog _log;
+
+  // Each door that we have heard from, with a running timer while it is kept
+  // open for the robots that have to ask for it again
+  std::unordered_map<std::string, rclcpp::TimerBase::SharedPtr>
+  _recovery_timers;
+  bool _is_recovering(const std::string& door_name) const;
 };
 
 } // namespace door_supervisor

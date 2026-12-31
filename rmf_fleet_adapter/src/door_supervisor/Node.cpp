@@ -24,6 +24,10 @@ namespace door_supervisor {
 
 const std::string DoorSupervisorRequesterID = "door_supervisor";
 
+// How long a door that was already open when we started is kept open, so that
+// the robots that are using it can ask for it again.
+const auto RecoveryPeriod = std::chrono::seconds(5);
+
 //==============================================================================
 Node::Node()
 : rclcpp::Node("door_supervisor")
@@ -121,7 +125,8 @@ void Node::_process_close_request(
   // If all the open requests have been erased for this door, then we can
   // safely close it.
   // TODO(MXG): Consider whether the door_it should be erased from _log
-  _send_close_request(door_name);
+  if (!_is_recovering(door_name))
+    _send_close_request(door_name);
   _publish_heartbeat();
 }
 
@@ -141,14 +146,33 @@ void Node::_door_state_update(DoorState::UniquePtr msg)
 {
   const std::string& door_name = msg->door_name;
   const auto& door_it = _log.find(door_name);
+  const bool not_closed = DoorMode::MODE_OPEN == msg->current_mode.value
+    || DoorMode::MODE_MOVING == msg->current_mode.value;
+
+  // If a door is not closed when we first hear from it, we may have been
+  // restarted while a robot is passing through.
+  const auto recovery = _recovery_timers.insert({door_name, nullptr});
+  if (recovery.second && not_closed)
+  {
+    recovery.first->second = create_wall_timer(
+      RecoveryPeriod, [this, door_name]()
+      {
+        _recovery_timers[door_name]->cancel();
+        if (_log[door_name].empty())
+          _send_close_request(door_name);
+      });
+  }
+
+  // The heartbeat shows the fleet adapters which requests we do not know about
+  if (_is_recovering(door_name))
+    _publish_heartbeat();
 
   // TODO(MXG): Instead of MOVE_MOVING, we may want to consider having a
   // MODE_OPENING and MODE_CLOSING to be more precise about what the door is
   // doing.
   if (door_it == _log.end() || door_it->second.empty())
   {
-    if (DoorMode::MODE_OPEN == msg->current_mode.value
-      || DoorMode::MODE_MOVING == msg->current_mode.value)
+    if (not_closed && !_is_recovering(door_name))
     {
       // If the door is not closed but it's supposed to be, then send a reminder
       _send_close_request(door_name);
@@ -163,6 +187,14 @@ void Node::_door_state_update(DoorState::UniquePtr msg)
       _send_open_request(door_name);
     }
   }
+}
+
+//==============================================================================
+bool Node::_is_recovering(const std::string& door_name) const
+{
+  const auto it = _recovery_timers.find(door_name);
+  return it != _recovery_timers.end() && it->second
+    && !it->second->is_canceled();
 }
 
 //==============================================================================

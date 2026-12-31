@@ -135,6 +135,8 @@ if (BUILD_TESTING)
       test/phases/MockAdapterFixture.cpp
       test/phases/test_DoorOpen.cpp
       test/phases/test_DoorClose.cpp
+      test/phases/test_DoorSupervisorRestart.cpp
+      src/door_supervisor/Node.cpp
       test/phases/test_RequestLift.cpp
       test/phases/test_DispenseItem.cpp
       test/phases/test_IngestItem.cpp
