@@ -25,6 +25,8 @@
 
 #include <rclcpp/node.hpp>
 
+#include <chrono>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -54,6 +56,15 @@ private:
   void _lift_state_update(LiftState::UniquePtr msg);
 
   std::unordered_map<std::string, LiftRequest::UniquePtr> _active_sessions;
+
+  // The session that each lift already had when we first heard from it, until
+  // its owner asks for the lift again
+  struct Recovery
+  {
+    std::string session_id;
+    std::chrono::steady_clock::time_point end;
+  };
+  std::unordered_map<std::string, Recovery> _recoveries;
 };
 
 } // namespace lift_supervisor

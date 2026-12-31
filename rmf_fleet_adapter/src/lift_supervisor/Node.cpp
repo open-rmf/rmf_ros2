@@ -23,6 +23,10 @@
 namespace rmf_fleet_adapter {
 namespace lift_supervisor {
 
+// How long a session that a lift already had when we started is kept, so that
+// its owner can ask for the lift again.
+const auto RecoveryPeriod = std::chrono::seconds(5);
+
 //==============================================================================
 Node::Node()
 : rclcpp::Node("rmf_lift_supervisor")
@@ -34,8 +38,11 @@ Node::Node()
   _lift_request_pub = create_publisher<LiftRequest>(
     FinalLiftRequestTopicName, transient_qos);
 
+  // This is volatile because otherwise, after a restart, we would also receive
+  // the requests of rides that are over. Fleet adapters repeat their requests.
   _adapter_lift_request_sub = create_subscription<LiftRequest>(
-    AdapterLiftRequestTopicName, transient_qos,
+    AdapterLiftRequestTopicName,
+    rclcpp::SystemDefaultsQoS().reliable().keep_last(100).durability_volatile(),
     [&](LiftRequest::UniquePtr msg)
     {
       _adapter_lift_request_update(std::move(msg));
@@ -54,6 +61,29 @@ void Node::_adapter_lift_request_update(LiftRequest::UniquePtr msg)
 {
   auto& curr_request = _active_sessions.insert(
     std::make_pair(msg->lift_name, nullptr)).first->second;
+
+  const auto recovery_it = _recoveries.find(msg->lift_name);
+  if (recovery_it == _recoveries.end())
+  {
+    // We do not know yet if somebody is using the lift, so keep the first
+    // request until the first lift state.
+    if (msg->request_type != LiftRequest::REQUEST_END_SESSION)
+    {
+      if (!curr_request || curr_request->session_id == msg->session_id)
+        curr_request = std::move(msg);
+    }
+    else if (curr_request && curr_request->session_id == msg->session_id)
+      curr_request = nullptr;
+
+    return;
+  }
+
+  auto& recovering_session = recovery_it->second.session_id;
+  if (!recovering_session.empty() && recovering_session != msg->session_id)
+    return;
+
+  // Either there is nothing to recover or this is the owner of the session
+  recovering_session.clear();
 
   if (curr_request)
   {
@@ -111,6 +141,22 @@ void Node::_lift_state_update(LiftState::UniquePtr state)
 {
   auto& lift_request = _active_sessions.insert(
     std::make_pair(state->lift_name, nullptr)).first->second;
+
+  // If the lift has a session when we first hear from it, we may have been
+  // restarted while a robot is using it.
+  const auto now = std::chrono::steady_clock::now();
+  auto& recovery = _recoveries.insert(
+    {state->lift_name, {state->session_id, now + RecoveryPeriod}})
+    .first->second;
+  if (recovery.session_id != state->session_id || recovery.end <= now)
+    recovery.session_id.clear();
+
+  if (!recovery.session_id.empty())
+  {
+    // Wait for the owner of the session
+    lift_request = nullptr;
+    return;
+  }
 
   if (lift_request)
   {
