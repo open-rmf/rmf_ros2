@@ -30,30 +30,48 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <csignal>
+#include <cstdlib>
+#include <functional>
+#include <map>
+#include <memory>
+#include <random>
+#include <string>
+#include <thread>
+#include <vector>
 
 using namespace rmf_fleet_adapter;
 using namespace rmf_reservation_msgs::msg;
 using namespace std::chrono_literals;
 
 //==============================================================================
-/// Runs the real queue_manager and plays the part of the fleet adapter.
+/// Runs the real queue_manager and plays the part of the fleet adapter. Both use
+/// a random namespace, so that they cannot affect any other queue_manager.
 class QueueManagerTest
 {
 public:
   QueueManagerTest()
   {
+    setenv("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST", 1);
+    const auto ns = "/test_" + std::to_string(std::random_device()());
+    const auto ns_rule = "__ns:=" + ns;
+
     _queue_manager = fork();
     if (_queue_manager == 0)
     {
-      execl(QUEUE_MANAGER_PATH, QUEUE_MANAGER_PATH, nullptr);
+      // This topic has an absolute name, so the namespace does not apply to it
+      const auto spot_rule = "/rmf/reservations/free_parking_spot:=" + ns
+        + "/free_parking_spot";
+      execl(QUEUE_MANAGER_PATH, QUEUE_MANAGER_PATH, "--ros-args",
+        "-r", ns_rule.c_str(), "-r", spot_rule.c_str(), nullptr);
       _exit(127);
     }
 
     if (!rclcpp::ok())
       rclcpp::init(0, nullptr);
 
-    _node = std::make_shared<rclcpp::Node>("test_queue_manager");
+    _node = std::make_shared<rclcpp::Node>("test_queue_manager", ns);
     const auto qos = rclcpp::QoS(10).reliable().transient_local();
     _request_pub = _node->create_publisher<FlexibleTimeRequest>(
       ReservationRequestTopicName, qos);
