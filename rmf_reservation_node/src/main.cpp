@@ -550,6 +550,7 @@ private:
       this->get_logger(), "Releasing ticket for %s",
       ticket_store_.debug_ticket(request->ticket.ticket_id).c_str());
     auto ticket = request->ticket.ticket_id;
+    queue_manager_.remove_ticket(ticket);
     auto previous_waiting_location = current_state_.release(ticket);
     if (!previous_waiting_location.has_value())
     {
