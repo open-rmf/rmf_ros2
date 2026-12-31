@@ -9,8 +9,10 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <test_depend>ament_cmake_catch2</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
+  <test_depend>rmf_utils</test_depend>
 
   <depend>rmf_building_map_msgs</depend>
   <depend>rmf_reservation_msgs</depend>

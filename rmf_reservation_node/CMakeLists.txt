@@ -20,6 +20,23 @@ target_link_libraries(queue_manager
   ${rmf_reservation_msgs_TARGETS}
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_catch2 REQUIRED)
+  find_package(rmf_utils REQUIRED)
+
+  ament_add_catch2(test_queue_manager test/test_queue_manager.cpp TIMEOUT 300)
+  target_link_libraries(test_queue_manager
+    rclcpp::rclcpp
+    rmf_fleet_adapter::rmf_fleet_adapter
+    rmf_utils::rmf_utils
+    ${rmf_reservation_msgs_TARGETS}
+  )
+  target_compile_definitions(test_queue_manager PRIVATE
+    QUEUE_MANAGER_PATH="$<TARGET_FILE:queue_manager>"
+  )
+  add_dependencies(test_queue_manager queue_manager)
+endif()
+
 install(TARGETS
   queue_manager
   DESTINATION lib/${PROJECT_NAME})
