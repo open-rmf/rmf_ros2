@@ -215,5 +215,59 @@ SCENARIO("Auctioneer ignores response when bid queue is empty", "[EmptyQueue]")
   rclcpp::shutdown(rcl_context);
 }
 
+//==============================================================================
+SCENARIO("Auction concludes early when all bidders responded",
+  "[ConcludeEarly]")
+{
+  const auto rcl_context = std::make_shared<rclcpp::Context>();
+  rcl_context->init(0, nullptr);
+  const auto node = rclcpp::Node::make_shared(
+    "test_conclude_early", rclcpp::NodeOptions().context(rcl_context));
+
+  std::string result_winner;
+  auto auctioneer = Auctioneer::make(
+    node,
+    [&result_winner](const auto&, const auto winner, const auto&)
+    {
+      if (winner)
+        result_winner = winner->fleet_name;
+    },
+    nullptr,
+    true);
+
+  const auto now = std::chrono::steady_clock::now();
+  auto bidder = AsyncBidder::make(
+    node,
+    [&now](const auto&, auto respond)
+    {
+      Response::Proposal proposal;
+      proposal.fleet_name = "only_bidder";
+      proposal.finish_time = now + std::chrono::seconds(60);
+      respond(Response{proposal, {}});
+    });
+
+  rclcpp::ExecutorOptions exec_options;
+  exec_options.context = rcl_context;
+  rclcpp::executors::SingleThreadedExecutor executor(exec_options);
+  executor.add_node(node);
+
+  BidNoticeMsg task;
+  task.task_id = "early_bid";
+  // Long window: without early conclusion this would take 30s.
+  task.time_window =
+    rmf_traffic_ros2::convert(rmf_traffic::time::from_seconds(30.0));
+  task.request = "{}";
+  auctioneer->request_bid(task);
+
+  std::promise<void> done;
+  auto done_future = done.get_future();
+  executor.spin_until_future_complete(
+    done_future, rmf_traffic::time::from_seconds(5.0));
+
+  CHECK(result_winner == "only_bidder");
+
+  rclcpp::shutdown(rcl_context);
+}
+
 } // namespace bidding
 } // namespace rmf_task_ros2
