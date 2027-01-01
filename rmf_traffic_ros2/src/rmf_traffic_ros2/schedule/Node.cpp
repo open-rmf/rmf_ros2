@@ -694,6 +694,19 @@ void ScheduleNode::start_heartbeat()
   heartbeat_pub = create_publisher<Heartbeat>(
     rmf_traffic_ros2::HeartbeatTopicName,
     heartbeat_qos_profile);
+
+  // Also publish actual heartbeat messages, not just DDS liveliness.
+  // RMW implementations without liveliness events (e.g. rmw_zenoh_cpp)
+  // need the messages for the monitor node to detect a dead primary.
+  auto heartbeat_interval = heartbeat_period / 2;
+  if (heartbeat_interval.count() < 1)
+    heartbeat_interval = std::chrono::milliseconds(1);
+  heartbeat_timer = create_wall_timer(
+    heartbeat_interval,
+    [this]()
+    {
+      heartbeat_pub->publish(Heartbeat());
+    });
   RCLCPP_INFO(
     get_logger(),
     "Set up heartbeat on %s with liveliness lease duration of %ld ms "
