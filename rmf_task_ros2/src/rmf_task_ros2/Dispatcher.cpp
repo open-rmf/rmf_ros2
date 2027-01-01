@@ -234,6 +234,12 @@ public:
     bidding_time_window = rmf_traffic_ros2::convert(
       rmf_traffic::time::from_seconds(bidding_time_window_param));
 
+    const bool conclude_bidding_early =
+      node->declare_parameter<bool>("conclude_bidding_early", false);
+    RCLCPP_INFO(node->get_logger(),
+      " Conclude bidding early: %s",
+      (conclude_bidding_early ? "true" : "false"));
+
     rcl_interfaces::msg::ParameterDescriptor terminated_tasks_desc;
     terminated_tasks_desc.description =
       "Maximum number of finished dispatch states to retain (must be >= 1)";
@@ -347,7 +353,8 @@ public:
       {
         this->conclude_bid(task_id, std::move(winner), errors);
       },
-      std::make_shared<bidding::QuickestFinishEvaluator>());
+      std::make_shared<bidding::QuickestFinishEvaluator>(),
+      conclude_bidding_early);
 
     // Setup up stream srv interfaces
     submit_task_srv = node->create_service<SubmitTaskSrv>(

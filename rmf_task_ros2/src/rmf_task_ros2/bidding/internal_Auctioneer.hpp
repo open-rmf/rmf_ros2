@@ -55,6 +55,10 @@ public:
   };
 
   bool bidding_in_process = false;
+  bool conclude_early = false;
+  // Number of bid notice subscribers when the current bid was published.
+  // Zero means unknown, in which case we wait for the full time window.
+  std::size_t expected_responses = 0;
   std::queue<OpenBid> open_bid_queue;
 
   using BidNoticePub = rclcpp::Publisher<BidNoticeMsg>;
@@ -77,7 +81,8 @@ public:
     const rclcpp::node_interfaces::NodeParametersInterface::SharedPtr
     node_parameters_interface_,
     BiddingResultCallback result_callback,
-    ConstEvaluatorPtr evaluator);
+    ConstEvaluatorPtr evaluator,
+    bool conclude_early = false);
 
   /// Start a bidding process
   void request_bid(const BidNoticeMsg& bid_notice);

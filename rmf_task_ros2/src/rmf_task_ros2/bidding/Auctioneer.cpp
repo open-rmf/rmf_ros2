@@ -21,6 +21,8 @@
 
 #include "internal_Auctioneer.hpp"
 
+#include <set>
+
 namespace rmf_task_ros2 {
 namespace bidding {
 
@@ -39,7 +41,8 @@ Auctioneer::Implementation::Implementation(
   const rclcpp::node_interfaces::NodeParametersInterface::SharedPtr
   node_parameters_interface_,
   BiddingResultCallback result_callback,
-  ConstEvaluatorPtr evaluator_)
+  ConstEvaluatorPtr evaluator_,
+  bool conclude_early_)
 : node_base_interface{std::move(node_base_interface_)},
   node_clock_interface{std::move(node_clock_interface_)},
   node_logging_interface{std::move(node_logging_interface_)},
@@ -47,7 +50,8 @@ Auctioneer::Implementation::Implementation(
   node_topics_interface{std::move(node_topics_interface_)},
   node_parameters_interface{std::move(node_parameters_interface_)},
   bidding_result_callback{std::move(result_callback)},
-  evaluator(std::move(evaluator_))
+  evaluator(std::move(evaluator_)),
+  conclude_early{conclude_early_}
 {
   // default evaluator
   if (!evaluator)
@@ -155,6 +159,7 @@ void Auctioneer::Implementation::finish_bidding_process()
       front_task.bid_notice.task_id.c_str());
     open_bid_queue.front().start_time =
       node_clock_interface->get_clock()->now();
+    expected_responses = bid_notice_pub->get_subscription_count();
     bid_notice_pub->publish(front_task.bid_notice);
     bidding_in_process = true;
   }
@@ -166,7 +171,25 @@ bool Auctioneer::Implementation::determine_winner(
 {
   const auto duration =
     node_clock_interface->get_clock()->now() - bidding_task.start_time;
-  if (duration < bidding_task.bid_notice.time_window)
+  // Count each fleet once so a duplicate proposal cannot conclude the
+  // auction before the other fleets have had a chance to respond.
+  // Error-only responses carry no fleet name, so each counts once.
+  std::size_t response_count = 0;
+  if (conclude_early)
+  {
+    std::set<std::string> fleets;
+    for (const auto& response : bidding_task.responses)
+    {
+      if (response.proposal.has_value())
+        fleets.insert(response.proposal->fleet_name);
+      else
+        ++response_count;
+    }
+    response_count += fleets.size();
+  }
+  const bool all_responded = conclude_early && expected_responses > 0 &&
+    response_count >= expected_responses;
+  if (!all_responded && duration < bidding_task.bid_notice.time_window)
     return false;
 
   if (!bidding_result_callback)
@@ -239,7 +262,8 @@ std::optional<Response::Proposal> Auctioneer::Implementation::evaluate(
 std::shared_ptr<Auctioneer> Auctioneer::make(
   const std::shared_ptr<rclcpp::Node>& node,
   BiddingResultCallback result_callback,
-  ConstEvaluatorPtr evaluator)
+  ConstEvaluatorPtr evaluator,
+  bool conclude_early)
 {
   auto auctioneer = make_with_node_interfaces(
     node->get_node_base_interface(),
@@ -249,7 +273,8 @@ std::shared_ptr<Auctioneer> Auctioneer::make(
     node->get_node_topics_interface(),
     node->get_node_parameters_interface(),
     std::move(result_callback),
-    std::move(evaluator));
+    std::move(evaluator),
+    conclude_early);
   return auctioneer;
 }
 
@@ -268,7 +293,8 @@ std::shared_ptr<Auctioneer> Auctioneer::make_with_node_interfaces(
   const rclcpp::node_interfaces::NodeParametersInterface::SharedPtr
   node_parameters_interface,
   BiddingResultCallback result_callback,
-  ConstEvaluatorPtr evaluator)
+  ConstEvaluatorPtr evaluator,
+  bool conclude_early)
 {
   auto auctioneer = std::shared_ptr<Auctioneer>(new Auctioneer());
   auctioneer->_pimpl = rmf_utils::make_unique_impl<Implementation>(
@@ -279,7 +305,8 @@ std::shared_ptr<Auctioneer> Auctioneer::make_with_node_interfaces(
     std::move(node_topics_interface),
     std::move(node_parameters_interface),
     std::move(result_callback),
-    std::move(evaluator));
+    std::move(evaluator),
+    conclude_early);
   return auctioneer;
 }
 
