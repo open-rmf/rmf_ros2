@@ -80,11 +80,17 @@ public:
   /// \param[in] result_callback
   ///   This callback fn will be called when a bidding result is concluded
   ///
+  /// \param[in] conclude_early
+  ///   If true, conclude a bid as soon as every subscriber that received
+  ///   the bid notice has responded, instead of always waiting for the
+  ///   full time window. The time window still acts as the timeout.
+  ///
   /// \sa make()
   static std::shared_ptr<Auctioneer> make(
     const std::shared_ptr<rclcpp::Node>& node,
     BiddingResultCallback result_callback,
-    ConstEvaluatorPtr evaluator);
+    ConstEvaluatorPtr evaluator,
+    bool conclude_early = false);
 
   /// Create an instance of the Auctioneer using node interfaces. This allows
   /// support for lifecycle nodes. This instance will handle all the task
@@ -126,7 +132,8 @@ public:
     const rclcpp::node_interfaces::NodeParametersInterface::SharedPtr
     node_parameters_interface,
     BiddingResultCallback result_callback,
-    ConstEvaluatorPtr evaluator);
+    ConstEvaluatorPtr evaluator,
+    bool conclude_early = false);
 
   /// Start a bidding process by provide a bidding task. Note the each
   /// bidding process is conducted sequentially
