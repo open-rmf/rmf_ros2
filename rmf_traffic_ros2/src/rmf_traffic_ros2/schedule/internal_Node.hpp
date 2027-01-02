@@ -116,6 +116,7 @@ public:
   using Heartbeat = rmf_traffic_msgs::msg::Heartbeat;
   using HeartbeatPub = rclcpp::Publisher<Heartbeat>;
   HeartbeatPub::SharedPtr heartbeat_pub;
+  rclcpp::TimerBase::SharedPtr heartbeat_timer;
 
   virtual void setup_redundancy();
   virtual void start_heartbeat();

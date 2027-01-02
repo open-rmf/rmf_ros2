@@ -22,6 +22,7 @@
 #include <rmf_traffic_ros2/StandardNames.hpp>
 #include <rmf_traffic_ros2/schedule/Query.hpp>
 
+#include <rclcpp/event_handler.hpp>
 #include <rclcpp/executors.hpp>
 
 namespace rmf_traffic_ros2 {
@@ -52,7 +53,7 @@ void MonitorNode::setup()
 {
   // Period, in milliseconds, for listening for a heartbeat signal from the
   // primary node in the redundant pair
-  declare_parameter<int>("heartbeat_period", 1000);
+  declare_parameter<int>("heartbeat_period", 10000);
   heartbeat_period = std::chrono::milliseconds(
     get_parameter("heartbeat_period").as_int());
 
@@ -93,28 +94,92 @@ void MonitorNode::start_heartbeat_listener()
         event.alive_count == 0 && event.alive_count_change < 0 &&
         event.not_alive_count > 0 && event.not_alive_count_change > 0)
       {
-        RCLCPP_ERROR(
-          get_logger(),
-          "Detected death of primary schedule node");
-        on_fail_over_callback(create_new_schedule_node());
+        fail_over();
       }
     };
-  heartbeat_sub = create_subscription<Heartbeat>(
-    rmf_traffic_ros2::HeartbeatTopicName,
-    heartbeat_qos_profile,
+  const auto heartbeat_callback =
     [this](const typename Heartbeat::SharedPtr msg) -> void
     {
       (void) msg;
-      RCLCPP_INFO(
+      last_heartbeat = std::chrono::steady_clock::now();
+      RCLCPP_DEBUG(
         get_logger(),
         "Received heartbeat from primary schedule node");
-    },
-    heartbeat_sub_options);
+    };
+
+  try
+  {
+    heartbeat_sub = create_subscription<Heartbeat>(
+      rmf_traffic_ros2::HeartbeatTopicName,
+      heartbeat_qos_profile,
+      heartbeat_callback,
+      heartbeat_sub_options);
+  }
+  catch (const rclcpp::UnsupportedEventTypeException& e)
+  {
+    // Some RMW implementations (e.g. rmw_zenoh_cpp) do not support
+    // liveliness events. Fall back to watching the heartbeat messages
+    // themselves instead of crashing during startup.
+    RCLCPP_WARN(
+      get_logger(),
+      "Liveliness events are not supported by this RMW implementation "
+      "(%s). Falling back to heartbeat message timeout for failover.",
+      e.what());
+    heartbeat_sub_options.event_callbacks =
+      rclcpp::SubscriptionEventCallbacks();
+    heartbeat_sub = create_subscription<Heartbeat>(
+      rmf_traffic_ros2::HeartbeatTopicName,
+      heartbeat_qos_profile,
+      heartbeat_callback,
+      heartbeat_sub_options);
+    auto check_interval = heartbeat_period / 2;
+    if (check_interval.count() < 1)
+      check_interval = std::chrono::milliseconds(1);
+    heartbeat_timer = create_wall_timer(
+      check_interval,
+      [this]() { check_heartbeat_timeout(); });
+  }
   RCLCPP_INFO(
     get_logger(),
     "Set up heartbeat listener on %s with liveliness lease duration of %lu ms",
     heartbeat_sub->get_topic_name(),
     heartbeat_period.count());
+}
+
+//==============================================================================
+void MonitorNode::check_heartbeat_timeout()
+{
+  if (!last_heartbeat.has_value() || failed_over)
+    return;
+
+  // The primary publishes a heartbeat every heartbeat_period / 2, so
+  // silence for two whole periods means several heartbeats were missed.
+  const auto silence =
+    std::chrono::steady_clock::now() - last_heartbeat.value();
+  if (silence > 2 * heartbeat_period)
+    fail_over();
+}
+
+//==============================================================================
+void MonitorNode::fail_over()
+{
+  if (failed_over)
+    return;
+
+  if (!mirror.has_value())
+  {
+    RCLCPP_ERROR(
+      get_logger(),
+      "Detected death of primary schedule node, but the mirror is not "
+      "ready yet, so failover cannot happen yet");
+    return;
+  }
+
+  failed_over = true;
+  RCLCPP_ERROR(
+    get_logger(),
+    "Detected death of primary schedule node");
+  on_fail_over_callback(create_new_schedule_node());
 }
 
 //==============================================================================

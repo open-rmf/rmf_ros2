@@ -61,8 +61,13 @@ public:
   using Heartbeat = rmf_traffic_msgs::msg::Heartbeat;
   using HeartbeatSub = rclcpp::Subscription<Heartbeat>;
   HeartbeatSub::SharedPtr heartbeat_sub;
+  rclcpp::TimerBase::SharedPtr heartbeat_timer;
+  std::optional<std::chrono::steady_clock::time_point> last_heartbeat;
+  bool failed_over = false;
 
   void start_heartbeat_listener();
+  void check_heartbeat_timeout();
+  void fail_over();
 
   using ScheduleQuery = rmf_traffic_msgs::msg::ScheduleQuery;
   using ScheduleQueries = rmf_traffic_msgs::msg::ScheduleQueries;
