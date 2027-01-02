@@ -838,6 +838,9 @@ bool TaskManager::cancel_task_if_present(const std::string& task_id)
 {
   if (_active_task && _active_task.id() == task_id)
   {
+    // The caller replans the fleet assignments after this returns, so only
+    // the battery estimate needs refreshing here.
+    _refresh_battery_estimate_before_cancellation(false);
     _active_task.cancel({"DispatchRequest"}, _context->now());
     return true;
   }
@@ -1576,6 +1579,7 @@ bool TaskManager::cancel_task(
     }
 
     _task_state_update_available = true;
+    _refresh_battery_estimate_before_cancellation(true);
     _active_task.cancel(std::move(labels), _context->now());
     return true;
   }
@@ -1605,6 +1609,7 @@ bool TaskManager::kill_task(
     }
 
     _task_state_update_available = true;
+    _refresh_battery_estimate_before_cancellation(true);
     _active_task.kill(std::move(labels), _context->now());
     return true;
   }
@@ -2534,6 +2539,44 @@ auto TaskManager::_drain_direct_assignments() -> std::vector<Assignment>
   _direct_queue.clear();
 
   return assignments;
+}
+
+//==============================================================================
+void TaskManager::_refresh_battery_estimate_before_cancellation(
+  bool _reassign)
+{
+  if (!_context->is_charging())
+    return;
+
+  // The tasks queued behind the charging task were planned against the
+  // battery level the robot was expected to reach when charging finished.
+  // Now that the charge is being cut short, replace that estimate with the
+  // actual state of charge so that any replanning (and the expected finish
+  // state reported for this robot) uses the real battery level.
+  auto end_state = _context->current_task_end_state();
+  end_state.battery_soc(_context->current_battery_soc());
+  _context->current_task_end_state(end_state);
+
+  if (!_reassign)
+    return;
+
+  {
+    std::lock_guard<std::recursive_mutex> lock(_mutex);
+    const bool has_dispatched_task = std::any_of(
+      _queue.begin(), _queue.end(),
+      [](const Assignment& assignment)
+      {
+        return !assignment.request()->booking()->automatic();
+      });
+    if (!has_dispatched_task)
+      return;
+  }
+
+  // Reassign the queued dispatched tasks before the cancellation lands, so
+  // the next task cannot start from the stale queue in the meantime. If the
+  // planner cannot place a task anymore, reassign_dispatched_requests
+  // already logs the failure and cancels that pending task.
+  reassign_dispatched_requests([]() {}, [](std::vector<std::string>) {});
 }
 
 //==============================================================================

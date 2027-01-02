@@ -524,6 +524,15 @@ private:
     const std::string& task_id,
     const std::vector<std::string>& labels);
 
+  /// Call this just before cancelling or killing the active task. If the
+  /// robot is charging, the queued tasks were planned assuming the charge
+  /// would finish, so the battery estimate in the current task end state is
+  /// refreshed to the actual state of charge. If _reassign is true, the
+  /// queued dispatched tasks are also reassigned so they get replanned
+  /// against the refreshed estimate; callers that already trigger a
+  /// reassignment themselves should pass false.
+  void _refresh_battery_estimate_before_cancellation(bool _reassign);
+
   /// Schema loader for validating jsons
   void _schema_loader(
     const nlohmann::json_uri& id, nlohmann::json& value) const;
